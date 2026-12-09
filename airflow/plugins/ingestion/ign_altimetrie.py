@@ -254,8 +254,10 @@ class IGNClient:
         self.s.headers.update(UA)
         self.last = 0.0
         self.use_post = True
+        self.requests = 0
 
     def _throttle(self) -> None:
+        self.requests += 1
         wait = MIN_INTERVAL_S - (time.monotonic() - self.last)
         if wait > 0:
             time.sleep(wait)
@@ -316,6 +318,34 @@ class PostRefused(Exception):
     pass
 
 
+class Progress:
+    """Progression sans tqdm : pourcentage, débit et temps restant estimé, au plus tous les `every_s`."""
+
+    def __init__(self, label: str, total: float, unit: str, every_s: float = 5.0) -> None:
+        self.label, self.total, self.unit, self.every_s = label, max(total, 1), unit, every_s
+        self.t0 = self.last = time.monotonic()
+        self.done = 0.0
+
+    @staticmethod
+    def _fmt(seconds: float) -> str:
+        seconds = int(seconds)
+        return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
+
+    def update(self, n: float = 1, extra: str = "", force: bool = False) -> None:
+        self.done += n
+        now = time.monotonic()
+        if not force and now - self.last < self.every_s and self.done < self.total:
+            return
+        self.last = now
+        elapsed = now - self.t0
+        rate = self.done / elapsed if elapsed > 0 else 0.0
+        eta = (self.total - self.done) / rate if rate > 0 else 0.0
+        log.info("%s : %s / %s %s (%.0f %%) | %.0f %s/s | écoulé %s | reste ~%s%s",
+                 self.label, f"{self.done:,.0f}".replace(",", " "), f"{self.total:,.0f}".replace(",", " "),
+                 self.unit, 100 * self.done / self.total, rate, self.unit, self._fmt(elapsed), self._fmt(eta),
+                 f" | {extra}" if extra else "")
+
+
 # --------------------------------------------------------------------------- run
 def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bool = False) -> str:
     run_date = run_date or datetime.now(timezone.utc).date()
@@ -336,12 +366,13 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
 
     cells_per_batch = max(1, MAX_POINTS_POST // POINTS_PER_CELL)          # 15 cellules = 4 875 points
     batches = [cells[i:i + cells_per_batch] for i in range(0, len(cells), cells_per_batch)]
-    log.info("%d cellules x %d points = %d points | %d lots", len(cells), POINTS_PER_CELL,
+    log.info("[1/3] %d cellules x %d points = %d points | %d lots", len(cells), POINTS_PER_CELL,
              len(cells) * POINTS_PER_CELL, len(batches))
 
     client = IGNClient()
     files, reused, n_points, n_nodata, t0 = [], 0, 0, 0, time.monotonic()
     zmin, zmax = math.inf, -math.inf
+    prog = Progress("[2/3] relief IGN", len(cells) * POINTS_PER_CELL, "points")
     for n, batch in enumerate(batches):
         key = f"{prefix}/batch_{n:03d}.json.gz"
         bhash = hash_cells(batch)
@@ -352,6 +383,7 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
                 n_points += q["points"]; n_nodata += q["no_data"]
                 zmin = min(zmin, q["z_min"]); zmax = max(zmax, q["z_max"])
                 files.append(key); reused += 1
+                prog.update(q["points"], f"lot {n + 1}/{len(batches)} repris")
                 continue
 
         pts = [p for c in batch for p in cell_points(c)]
@@ -385,9 +417,10 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
         n_points += quality["points"]; n_nodata += b_nodata
         if quality["z_min"] is not None:
             zmin, zmax = min(zmin, quality["z_min"]), max(zmax, quality["z_max"])
-        if (n + 1) % 20 == 0 or n == len(batches) - 1:
-            log.info("lot %d/%d écrit (%.0f s écoulées)", n + 1, len(batches), time.monotonic() - t0)
+        prog.update(len(pts), f"lot {n + 1}/{len(batches)} | {client.requests} requêtes "
+                              f"({'POST' if client.use_post else 'GET'}) | hors couverture {n_nodata} pts")
 
+    log.info("[3/3] écriture du manifeste (%d lots, dont %d repris)", len(files), reused)
     store.put_json(manifest_key, {
         "source": "ign-altimetrie",
         "run_date": run_date.isoformat(),

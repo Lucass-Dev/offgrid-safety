@@ -175,20 +175,51 @@ def check_records(records: list[dict], label: str, expect: dict) -> dict:
     }
 
 
+class Progress:
+    """Progression sans tqdm : pourcentage, débit et temps restant estimé, au plus tous les `every_s`."""
+
+    def __init__(self, label: str, total: float, unit: str, every_s: float = 5.0) -> None:
+        self.label, self.total, self.unit, self.every_s = label, max(total, 1), unit, every_s
+        self.t0 = self.last = time.monotonic()
+        self.done = 0.0
+
+    @staticmethod
+    def _fmt(seconds: float) -> str:
+        seconds = int(seconds)
+        return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
+
+    def update(self, n: float = 1, extra: str = "", force: bool = False) -> None:
+        self.done += n
+        now = time.monotonic()
+        if not force and now - self.last < self.every_s and self.done < self.total:
+            return
+        self.last = now
+        elapsed = now - self.t0
+        rate = self.done / elapsed if elapsed > 0 else 0.0
+        eta = (self.total - self.done) / rate if rate > 0 else 0.0
+        log.info("%s : %s / %s %s (%.0f %%) | %.0f %s/s | écoulé %s | reste ~%s%s",
+                 self.label, f"{self.done:,.0f}".replace(",", " "), f"{self.total:,.0f}".replace(",", " "),
+                 self.unit, 100 * self.done / self.total, rate, self.unit, self._fmt(elapsed), self._fmt(eta),
+                 f" | {extra}" if extra else "")
+
+
 def fetch_all(s: requests.Session, generation: str, label: str) -> list[dict]:
-    """Toutes les lignes d'une technologie, page par page."""
+    """Toutes les lignes d'une technologie, page par page, avec progression."""
     records: list[dict] = []
-    page, total = PAGE_SIZE, None
+    page, total, prog, n_req = PAGE_SIZE, None, None, 0
     while total is None or len(records) < total:
         r = get(s, f"{BASE}/search/", {"resource_id": RESOURCE_ID, "refine.generation": generation,
                                         "limit": page, "offset": len(records)})
+        n_req += 1
         res = r.json()
         res = res.get("result", res)
         if total is None:
             total = int(res.get("total") or 0)
-            log.info("%s : %d enregistrements à récupérer", label, total)
+            log.info("%s : %s enregistrements à récupérer (pages de %d)", label,
+                     f"{total:,}".replace(",", " "), page)
             if total == 0:
                 return []
+            prog = Progress(f"    {label}", total, "lignes", every_s=5.0)
         batch = res.get("records", [])
         if not batch:
             raise RuntimeError(f"{label} : page vide à l'offset {len(records)}/{total}")
@@ -196,8 +227,7 @@ def fetch_all(s: requests.Session, generation: str, label: str) -> list[dict]:
             page = len(batch)                    # l'API plafonne : on s'aligne sur sa taille de page
             log.info("%s : taille de page plafonnée à %d", label, page)
         records += batch
-        if len(records) // page % 20 == 0:
-            log.info("%s : %d / %d", label, len(records), total)
+        prog.update(len(batch), f"{n_req} requêtes", force=len(records) >= total)
     return records
 
 
@@ -233,11 +263,13 @@ def run(run_date: date | None = None, force: bool = False) -> str:
     files, quality, columns, t0 = [], {}, [], time.monotonic()
     with requests.Session() as s:
         s.headers.update(UA)
-        for gen in GENERATIONS:
+        for i, gen in enumerate(GENERATIONS, 1):
+            log.info("[%d/%d] technologie %s", i, len(GENERATIONS), gen)
             records = fetch_all(s, gen, gen)
             if not records:
                 log.info("%s : aucune antenne, ignoré", gen)
                 continue
+            log.info("    %s : contrôles qualité et écriture…", gen)
             stats = check_records(records, gen, {"generation": gen})
             key = f"{prefix}/{gen}.jsonl.gz"
             body = "\n".join(json.dumps(r, ensure_ascii=False) for r in records).encode("utf-8")
@@ -245,8 +277,9 @@ def run(run_date: date | None = None, force: bool = False) -> str:
             files.append(key)
             quality[gen] = {k: v for k, v in stats.items() if k != "columns"}
             columns = stats["columns"]
-            log.info("%s : %d lignes | %d supports | en service %d | coords %.1f %% | %.1f Mo -> %s",
-                     gen, stats["rows"], stats["distinct_supports"], stats["by_status"].get("En service", 0),
+            active = sum(v for k, v in stats["by_status"].items() if k in ("En service", "Techniquement opérationnel"))
+            log.info("    %s : %d lignes | %d supports | actives %d | coords %.1f %% | %.1f Mo -> %s",
+                     gen, stats["rows"], stats["distinct_supports"], active,
                      stats["with_coords_pct"], size / 1e6, store.uri(key))
 
     if not files:
