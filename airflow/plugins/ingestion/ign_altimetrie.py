@@ -46,7 +46,7 @@ log = logging.getLogger("ingest_ign")
 API_URL = "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json"
 RESOURCE = "ign_rge_alti_wld"      # RGE ALTI (France), complété au-delà par un MNT mondial
 NO_DATA = -99999.0                 # valeur renvoyée hors couverture (mer, étranger)
-NO_DATA_BELOW = -500.0             # en bordure, l'IGN interpole avec NO_DATA (ex. -98613) : tout ce qui est < -500 m = hors couverture
+NO_DATA_BELOW = -50.0              # point le plus bas de France ~ -10 m ; en bordure l'IGN interpole avec NO_DATA (ex. -98613, -277) : tout ce qui est < -50 m = hors couverture
 
 N_AZIMUTHS = 36                    # une direction tous les 10°
 DISTANCES_KM = [0.25, 0.5, 1, 2, 3, 5, 8, 12, 20]   # plus serré près de l'observateur
@@ -372,7 +372,7 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
             })
         quality = {"points": len(pts), "no_data": b_nodata,
                    "z_min": bmin if bmin != math.inf else None, "z_max": bmax if bmax != -math.inf else None}
-        if quality["z_max"] is not None and not (-500 < quality["z_min"] and quality["z_max"] < 4900):
+        if quality["z_max"] is not None and not (-50 <= quality["z_min"] and quality["z_max"] < 4900):
             raise ValueError(f"lot {n} : altitudes hors plage plausible ({quality['z_min']} / {quality['z_max']} m)")
         store.put_json(key, {
             "source": "ign-altimetrie", "resource": RESOURCE, "endpoint": API_URL,
