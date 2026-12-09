@@ -1,0 +1,287 @@
+"""
+Ingestion ANFR — antennes de téléphonie mobile (France entière) -> couche raw du data lake.
+
+Rôle : position réelle des antennes (opérateur, technologie, hauteur, statut) pour calculer
+ensuite la distance à l'antenne la plus proche et la ligne de vue avec le relief IGN.
+
+API (sans clé) : https://data.anfr.fr/d4c/api/records/2.0/
+    search/ -> recherche paginée (JSON), filtrée par refine.generation=<2G|3G|4G|5G>
+               (resource/ renvoie 404 ; "filters" et deux "refine" combinés renvoient 0 résultat :
+                on filtre donc par technologie seulement et on garde tous les statuts)
+Jeu "Données sur les réseaux mobiles", mis à jour chaque semaine, Licence Ouverte Etalab 2.0.
+
+Écrit :
+    raw/anfr/antennes_mobiles/<yyyyMMdd>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
+    raw/anfr/antennes_mobiles/<yyyyMMdd>/_manifest.json
+
+Script autonome. Stockage : S3 si S3_BUCKET est défini, sinon ./datalake
+
+Usage :
+    python anfr_antennes.py --probe            # 1 petite requête : total, colonnes, exemples (à faire en 1er)
+    python anfr_antennes.py                    # 2G, 3G, 4G, 5G, tous statuts
+    python anfr_antennes.py --force
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import logging
+import os
+import shutil
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import requests
+
+log = logging.getLogger("ingest_anfr")
+
+BASE = "https://data.anfr.fr/d4c/api/records/2.0"
+RESOURCE_ID = "88ef0887-6b0f-4d3f-8545-6d64c8f597da"
+GENERATIONS = ["2G", "3G", "4G", "5G"]
+REQUIRED_COLS = {"adm_lb_nom", "generation", "statut"}   # opérateur, technologie, statut
+# Emprise France métropolitaine + Corse (contrôle de cohérence des coordonnées)
+FR_BBOX = (-5.3, 41.2, 9.7, 51.2)
+PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus bas
+TIMEOUT_S = 300
+MAX_RETRIES = 4
+LAYER, GROUP, ENTITY = "raw", "anfr", "antennes_mobiles"
+UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+
+# --------------------------------------------------------------------------- stockage
+class Storage:
+    def __init__(self) -> None:
+        self.bucket = os.getenv("S3_BUCKET")
+        if self.bucket:
+            import boto3
+            self.s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "eu-west-3"))
+        else:
+            self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
+
+    def exists(self, key: str) -> bool:
+        if self.bucket:
+            from botocore.exceptions import ClientError
+            try:
+                self.s3.head_object(Bucket=self.bucket, Key=key)
+                return True
+            except ClientError as e:
+                if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
+                    return False
+                raise
+        return (self.root / key).exists()
+
+    def put_bytes(self, key: str, body: bytes, content_type: str) -> int:
+        if key.endswith(".gz"):
+            body = gzip.compress(body, compresslevel=6)
+        if self.bucket:
+            extra = {"ContentEncoding": "gzip"} if key.endswith(".gz") else {}
+            self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=content_type, **extra)
+        else:
+            p = self.root / key
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(body)
+        return len(body)
+
+    def put_json(self, key: str, obj) -> int:
+        return self.put_bytes(key, json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"), "application/json")
+
+    def delete_prefix(self, prefix: str) -> None:
+        if self.bucket:
+            for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "/"):
+                objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+                if objs:
+                    self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs})
+        else:
+            shutil.rmtree(self.root / prefix, ignore_errors=True)
+
+    def uri(self, key: str) -> str:
+        return f"s3://{self.bucket}/{key}" if self.bucket else str(self.root / key)
+
+
+# --------------------------------------------------------------------------- HTTP
+def get(s: requests.Session, url: str, params: dict) -> requests.Response:
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            r = s.get(url, params=params, timeout=TIMEOUT_S)
+        except requests.RequestException as e:
+            err = f"réseau : {e}"
+        else:
+            if r.status_code == 200:
+                return r
+            if r.status_code not in (429, 500, 502, 503, 504):
+                raise RuntimeError(f"ANFR {r.status_code} sur {r.url[:200]} : {r.text[:300]}")
+            err = f"HTTP {r.status_code}"
+        wait = 5 * attempt
+        log.warning("tentative %d/%d échouée (%s), nouvel essai dans %ds", attempt, MAX_RETRIES, err, wait)
+        time.sleep(wait)
+    raise RuntimeError(f"ANFR : échec après {MAX_RETRIES} tentatives")
+
+
+# --------------------------------------------------------------------------- contrôles
+def parse_coords(row: dict) -> tuple[float, float] | None:
+    """Les coordonnées sont dans 'coordonnees' ou 'coord' ("lat, lon" ou "lat,lon")."""
+    for k in ("coordonnees", "coord", "Coordonnées"):
+        v = (row.get(k) or "").strip().strip("[]")
+        if v:
+            parts = [p.strip() for p in v.replace(";", ",").split(",")]
+            if len(parts) >= 2:
+                try:
+                    return float(parts[0]), float(parts[1])
+                except ValueError:
+                    return None
+    return None
+
+
+def check_records(records: list[dict], label: str, expect: dict) -> dict:
+    """Vérifie les enregistrements reçus et renvoie des statistiques. Lève une erreur si inutilisable."""
+    if not records:
+        raise ValueError(f"{label} : aucun enregistrement")
+    cols = set().union(*(r.keys() for r in records[:50]))
+    missing = REQUIRED_COLS - cols
+    if missing:
+        raise ValueError(f"{label} : colonnes absentes {sorted(missing)} (reçu : {sorted(cols)})")
+    n_coord = n_in_fr = off_filter = 0
+    operators: dict[str, int] = {}
+    statuses: dict[str, int] = {}
+    supports: set = set()
+    for row in records:
+        if any(str(row.get(k) or "").strip() != v for k, v in expect.items()):
+            off_filter += 1
+        op = row.get("adm_lb_nom") or "?"
+        operators[op] = operators.get(op, 0) + 1
+        st = row.get("statut") or "?"
+        statuses[st] = statuses.get(st, 0) + 1
+        if row.get("sup_id") is not None:
+            supports.add(row["sup_id"])
+        c = parse_coords(row)
+        if c:
+            n_coord += 1
+            lat, lon = c
+            if FR_BBOX[1] <= lat <= FR_BBOX[3] and FR_BBOX[0] <= lon <= FR_BBOX[2]:
+                n_in_fr += 1
+    n = len(records)
+    if off_filter:
+        raise ValueError(f"{label} : {off_filter}/{n} lignes ne respectent pas le filtre {expect}")
+    return {
+        "rows": n,
+        "distinct_supports": len(supports),
+        "with_coords_pct": round(100 * n_coord / n, 1),
+        "coords_in_metropole_pct": round(100 * n_in_fr / max(1, n_coord), 1),
+        "by_operator": dict(sorted(operators.items(), key=lambda kv: -kv[1])),
+        "by_status": dict(sorted(statuses.items(), key=lambda kv: -kv[1])),
+        "columns": sorted(cols),
+    }
+
+
+def fetch_all(s: requests.Session, generation: str, label: str) -> list[dict]:
+    """Toutes les lignes d'une technologie, page par page."""
+    records: list[dict] = []
+    page, total = PAGE_SIZE, None
+    while total is None or len(records) < total:
+        r = get(s, f"{BASE}/search/", {"resource_id": RESOURCE_ID, "refine.generation": generation,
+                                        "limit": page, "offset": len(records)})
+        res = r.json()
+        res = res.get("result", res)
+        if total is None:
+            total = int(res.get("total") or 0)
+            log.info("%s : %d enregistrements à récupérer", label, total)
+            if total == 0:
+                return []
+        batch = res.get("records", [])
+        if not batch:
+            raise RuntimeError(f"{label} : page vide à l'offset {len(records)}/{total}")
+        if len(batch) < page and len(records) + len(batch) < total:
+            page = len(batch)                    # l'API plafonne : on s'aligne sur sa taille de page
+            log.info("%s : taille de page plafonnée à %d", label, page)
+        records += batch
+        if len(records) // page % 20 == 0:
+            log.info("%s : %d / %d", label, len(records), total)
+    return records
+
+
+# --------------------------------------------------------------------------- probe
+def probe() -> None:
+    """Une petite requête pour vérifier l'API et le format réel des champs."""
+    with requests.Session() as s:
+        s.headers.update(UA)
+        r = get(s, f"{BASE}/search/", {"resource_id": RESOURCE_ID, "limit": 3})
+        data = r.json()
+        res = data.get("result", data)
+        print("Total d'enregistrements :", res.get("total"))
+        print("Colonnes :", [f.get("id") for f in res.get("fields", [])])
+        for rec in res.get("records", [])[:3]:
+            print({k: rec.get(k) for k in ("adm_lb_nom", "generation", "emr_lb_systeme", "statut",
+                                            "sta_nm_dpt", "code_insee", "coordonnees", "coord",
+                                            "sup_nm_haut", "date_maj")})
+
+
+# --------------------------------------------------------------------------- run
+def run(run_date: date | None = None, force: bool = False) -> str:
+    run_date = run_date or datetime.now(timezone.utc).date()
+    store = Storage()
+    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    manifest_key = f"{prefix}/_manifest.json"
+
+    if store.exists(manifest_key) and not force:
+        log.info("déjà ingéré (%s) : rien à faire", store.uri(manifest_key))
+        return store.uri(manifest_key)
+    if force:
+        store.delete_prefix(prefix)
+
+    files, quality, columns, t0 = [], {}, [], time.monotonic()
+    with requests.Session() as s:
+        s.headers.update(UA)
+        for gen in GENERATIONS:
+            records = fetch_all(s, gen, gen)
+            if not records:
+                log.info("%s : aucune antenne, ignoré", gen)
+                continue
+            stats = check_records(records, gen, {"generation": gen})
+            key = f"{prefix}/{gen}.jsonl.gz"
+            body = "\n".join(json.dumps(r, ensure_ascii=False) for r in records).encode("utf-8")
+            size = store.put_bytes(key, body, "application/x-ndjson")
+            files.append(key)
+            quality[gen] = {k: v for k, v in stats.items() if k != "columns"}
+            columns = stats["columns"]
+            log.info("%s : %d lignes | %d supports | en service %d | coords %.1f %% | %.1f Mo -> %s",
+                     gen, stats["rows"], stats["distinct_supports"], stats["by_status"].get("En service", 0),
+                     stats["with_coords_pct"], size / 1e6, store.uri(key))
+
+    if not files:
+        raise RuntimeError("aucun fichier récupéré : lancer --probe pour vérifier l'API")
+    total = sum(q["rows"] for q in quality.values())
+    store.put_json(manifest_key, {
+        "source": "anfr-reseaux-mobiles",
+        "run_date": run_date.isoformat(),
+        "endpoint": f"{BASE}/search/",
+        "resource_id": RESOURCE_ID,
+        "filters": {"refine.generation": GENERATIONS},
+        "files": files,
+        "columns": columns,
+        "quality": {"total_rows": total, "by_generation": quality},
+        "attribution": "Source : ANFR — Données sur les réseaux mobiles (Licence Ouverte Etalab 2.0)",
+        "duration_s": round(time.monotonic() - t0, 1),
+        "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })
+    log.info("terminé en %.0f s | %d lignes | %d fichiers | %s",
+             time.monotonic() - t0, total, len(files), store.uri(manifest_key))
+    return store.uri(manifest_key)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    ap = argparse.ArgumentParser(description="Ingestion ANFR antennes mobiles -> raw")
+    ap.add_argument("--probe", action="store_true", help="tester l'API (1 petite requête) sans rien écrire")
+    ap.add_argument("--date", type=date.fromisoformat)
+    ap.add_argument("--force", action="store_true")
+    a = ap.parse_args()
+    if a.probe:
+        probe()
+    else:
+        run(a.date, a.force)
+
+
+if __name__ == "__main__":
+    main()
