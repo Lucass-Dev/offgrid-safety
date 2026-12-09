@@ -16,7 +16,7 @@ API : https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json
       sans clé, 5 requêtes/s max, jusqu'à 5 000 points par requête (POST).
 
 Script autonome : aucune dépendance à d'autres fichiers du projet.
-Stockage : S3 si S3_BUCKET est défini (identifiants AWS standard), sinon ./datalake
+Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push S3 est géré à part (transfer_s3).
 
 Usage :
     python ign.py --step-km 50                   # petit test (France, ~230 cellules)
@@ -143,48 +143,28 @@ def read_cells(path: str) -> list[Cell]:
 
 # --------------------------------------------------------------------------- stockage
 class Storage:
-    def __init__(self) -> None:
-        self.bucket = os.getenv("S3_BUCKET")
-        if self.bucket:
-            import boto3
-            self.s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "eu-west-3"))
-        else:
-            self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
+    """Stockage fichier local uniquement (pas de S3 ici)."""
 
-    # -- lecture / existence
+    def __init__(self) -> None:
+        self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
+
     def exists(self, key: str) -> bool:
-        if self.bucket:
-            from botocore.exceptions import ClientError
-            try:
-                self.s3.head_object(Bucket=self.bucket, Key=key)
-                return True
-            except ClientError as e:
-                if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
-                    return False
-                raise
         return (self.root / key).exists()
 
     def get_bytes(self, key: str) -> bytes:
-        if self.bucket:
-            body = self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
-        else:
-            body = (self.root / key).read_bytes()
+        body = (self.root / key).read_bytes()
         return gzip.decompress(body) if key.endswith(".gz") else body
 
     def get_json(self, key: str):
         return json.loads(self.get_bytes(key))
 
-    # -- écriture
     def put_bytes(self, key: str, body: bytes, content_type: str = "application/octet-stream") -> int:
+        del content_type  # API stable ; inutilisé en local
         if key.endswith(".gz"):
             body = gzip.compress(body, compresslevel=6)
-        if self.bucket:
-            extra = {"ContentEncoding": "gzip"} if key.endswith(".gz") else {}
-            self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=content_type, **extra)
-        else:
-            p = self.root / key
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(body)
+        p = self.root / key
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(body)
         return len(body)
 
     def put_json(self, key: str, obj) -> int:
@@ -192,17 +172,10 @@ class Storage:
         return self.put_bytes(key, body, "application/json")
 
     def delete_prefix(self, prefix: str) -> None:
-        if self.bucket:
-            pages = self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "/")
-            for page in pages:
-                objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
-                if objs:
-                    self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs})
-        else:
-            shutil.rmtree(self.root / prefix, ignore_errors=True)
+        shutil.rmtree(self.root / prefix, ignore_errors=True)
 
     def uri(self, key: str) -> str:
-        return f"s3://{self.bucket}/{key}" if self.bucket else str(self.root / key)
+        return str(self.root / key)
 
 
 # --------------------------------------------------------------------------- géométrie

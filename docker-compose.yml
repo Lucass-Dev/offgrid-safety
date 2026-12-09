@@ -7,4 +7,23 @@ services:
       - "8080:8080"
     environment:
       - LOCAL_DATALAKE=/opt/airflow/datalake
+      # LocalStack S3 (nom du service compose = hostname Docker)
+      - S3_ENDPOINT_URL=http://s3:4566
+      - S3_BUCKET=cfn-quickstart-bucket
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=eu-west-3
     command: ["airflow", "standalone"]
+    depends_on:
+      - s3
+
+  s3:
+    build:
+      context: .
+      dockerfile: S3/Dockerfile
+    ports:
+      - "4566:4566"   # LocalStack Gateway
+      - "4510-4559:4510-4559"   # external services port range
+    environment:
+      - LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN}
+
