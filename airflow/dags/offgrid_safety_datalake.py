@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime, timedelta
 
 from airflow.sdk import dag, get_current_context, task
@@ -15,13 +16,17 @@ def pipeline_timestamp() -> str:
     return logical.strftime("%Y%m%dT%H%M%SZ")
 
 
+def env_flag(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dag(
     dag_id="offgrid_safety_datalake",
     schedule=DeltaTriggerTimetable(timedelta(days=1)),
     start_date=datetime(2026, 1, 1, tzinfo=UTC),
     catchup=False,
     max_active_runs=1,
-    is_paused_upon_creation=False,
+    is_paused_upon_creation=env_flag("DAG_PAUSED_UPON_CREATION", "false"),
 )
 def offgrid_safety_datalake():
     @task
