@@ -11,8 +11,8 @@ API (sans clé) : https://data.anfr.fr/d4c/api/records/2.0/
 Jeu "Données sur les réseaux mobiles", mis à jour chaque semaine, Licence Ouverte Etalab 2.0.
 
 Écrit :
-    raw/anfr/antennes_mobiles/<yyyyMMdd>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
-    raw/anfr/antennes_mobiles/<yyyyMMdd>/_manifest.json
+    raw/anfr/<timestamp_pipeline>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
+    raw/anfr/<timestamp_pipeline>/_manifest.json
 
 Script autonome. Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push S3 est géré à part (transfer_s3).
 
@@ -46,7 +46,7 @@ FR_BBOX = (-5.3, 41.2, 9.7, 51.2)
 PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus bas
 TIMEOUT_S = 300
 MAX_RETRIES = 4
-LAYER, GROUP, ENTITY = "raw", "anfr", "antennes_mobiles"
+LAYER, API = "raw", "anfr"
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 
@@ -201,10 +201,16 @@ def probe() -> None:
 
 
 # --------------------------------------------------------------------------- run
-def run(run_date: date | None = None, force: bool = False) -> str:
+def run(
+    run_date: date | None = None,
+    force: bool = False,
+    pipeline_ts: str | None = None,
+) -> str:
     run_date = run_date or datetime.now(timezone.utc).date()
+    # timestamp de déclenchement du pipeline (ex. 20261209T184100Z)
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     store = Storage()
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     if store.exists(manifest_key) and not force:

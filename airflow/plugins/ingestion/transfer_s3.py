@@ -60,7 +60,7 @@ def run(
 ) -> dict:
     """
     Upload récursif de LOCAL_DATALAKE vers le bucket.
-    Les clés S3 = chemins relatifs (ex. raw/ign/.../batch_000.json.gz).
+    Les clés S3 = chemins relatifs (ex. raw/ign/<timestamp>/batch_000.json.gz).
     """
     root = Path(local_root or os.getenv("LOCAL_DATALAKE", "datalake"))
     bucket = bucket or os.getenv("S3_BUCKET", DEFAULT_BUCKET)
