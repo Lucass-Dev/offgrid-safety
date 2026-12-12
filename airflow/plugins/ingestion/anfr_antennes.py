@@ -14,7 +14,7 @@ Jeu "Données sur les réseaux mobiles", mis à jour chaque semaine, Licence Ouv
     raw/anfr/<timestamp_pipeline>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
     raw/anfr/<timestamp_pipeline>/_manifest.json
 
-Script autonome. Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push S3 est géré à part (transfer_s3).
+Script autonome. Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push HDFS est géré à part (transfer_hdfs).
 
 Usage :
     python anfr_antennes.py --probe            # 1 petite requête : total, colonnes, exemples (à faire en 1er)

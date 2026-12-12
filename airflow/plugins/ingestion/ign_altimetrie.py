@@ -16,7 +16,7 @@ API : https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json
       sans clé, 5 requêtes/s max, jusqu'à 5 000 points par requête (POST).
 
 Script autonome : aucune dépendance à d'autres fichiers du projet.
-Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push S3 est géré à part (transfer_s3).
+Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push HDFS est géré à part (transfer_hdfs).
 
 Usage :
     python ign.py --step-km 50                   # petit test (France, ~230 cellules)

@@ -1,1 +1,3 @@
-boto3>=1.34
+hdfs>=2.7.3
+pyspark==3.5.4
+delta-spark==3.2.1
