@@ -7,13 +7,16 @@ services:
       - "8080:8080"
     environment:
       - LOCAL_DATALAKE=/opt/airflow/datalake
+      # Login UI fixe (Airflow 3 Simple Auth Manager)
+      - AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS=admin:admin
+      # true = DAG créé en pause ; false = actif dès la 1re découverte
+      - DAG_PAUSED_UPON_CREATION=${DAG_PAUSED_UPON_CREATION:-false}
       # LocalStack S3 (nom du service compose = hostname Docker)
       - S3_ENDPOINT_URL=http://s3:4566
       - S3_BUCKET=cfn-quickstart-bucket
       - AWS_ACCESS_KEY_ID=test
       - AWS_SECRET_ACCESS_KEY=test
       - AWS_DEFAULT_REGION=eu-west-3
-    command: ["airflow", "standalone"]
     depends_on:
       - s3
 
