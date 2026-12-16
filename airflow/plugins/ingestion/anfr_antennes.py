@@ -28,6 +28,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from datetime import date, datetime, timezone
@@ -47,40 +48,66 @@ PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus 
 TIMEOUT_S = 300
 MAX_RETRIES = 4
 LAYER, API = "raw", "anfr"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # --------------------------------------------------------------------------- stockage
 class Storage:
-    """Stockage fichier local uniquement (pas de S3 ici)."""
-
     def __init__(self) -> None:
-        self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
+        self.bucket = os.getenv("S3_BUCKET")
+        if self.bucket:
+            import boto3
+            self.s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "eu-west-3"))
+        else:
+            self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
 
     def exists(self, key: str) -> bool:
+        if self.bucket:
+            from botocore.exceptions import ClientError
+            try:
+                self.s3.head_object(Bucket=self.bucket, Key=key)
+                return True
+            except ClientError as e:
+                if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
+                    return False
+                raise
         return (self.root / key).exists()
 
     def put_bytes(self, key: str, body: bytes, content_type: str) -> int:
-        del content_type  # API stable ; inutilisé en local
         if key.endswith(".gz"):
             body = gzip.compress(body, compresslevel=6)
-        p = self.root / key
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(body)
+        if self.bucket:
+            extra = {"ContentEncoding": "gzip"} if key.endswith(".gz") else {}
+            self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=content_type, **extra)
+        else:
+            p = self.root / key
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(body)
         return len(body)
 
     def put_json(self, key: str, obj) -> int:
-        return self.put_bytes(
-            key,
-            json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"),
-            "application/json",
-        )
+        return self.put_bytes(key, json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"), "application/json")
 
     def delete_prefix(self, prefix: str) -> None:
-        shutil.rmtree(self.root / prefix, ignore_errors=True)
+        if self.bucket:
+            for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "/"):
+                objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+                if objs:
+                    self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs})
+        else:
+            shutil.rmtree(self.root / prefix, ignore_errors=True)
 
     def uri(self, key: str) -> str:
-        return str(self.root / key)
+        return f"s3://{self.bucket}/{key}" if self.bucket else str(self.root / key)
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -231,14 +258,9 @@ def probe() -> None:
 
 
 # --------------------------------------------------------------------------- run
-def run(
-    run_date: date | None = None,
-    force: bool = False,
-    pipeline_ts: str | None = None,
-) -> str:
-    run_date = run_date or datetime.now(timezone.utc).date()
-    # timestamp de déclenchement du pipeline (ex. 20261209T184100Z)
-    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
     prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
@@ -277,6 +299,7 @@ def run(
     store.put_json(manifest_key, {
         "source": "anfr-reseaux-mobiles",
         "run_date": run_date.isoformat(),
+        "pipeline_ts": ts,
         "endpoint": f"{BASE}/search/",
         "resource_id": RESOURCE_ID,
         "filters": {"refine.generation": GENERATIONS},
