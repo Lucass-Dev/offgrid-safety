@@ -14,7 +14,7 @@ Jeu "Données sur les réseaux mobiles", mis à jour chaque semaine, Licence Ouv
     raw/anfr/antennes_mobiles/<yyyyMMdd>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
     raw/anfr/antennes_mobiles/<yyyyMMdd>/_manifest.json
 
-Script autonome. Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push S3 est géré à part (transfer_s3).
+Script autonome. Stockage : S3 si S3_BUCKET est défini, sinon ./datalake
 
 Usage :
     python anfr_antennes.py --probe            # 1 petite requête : total, colonnes, exemples (à faire en 1er)
@@ -52,35 +52,52 @@ UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 # --------------------------------------------------------------------------- stockage
 class Storage:
-    """Stockage fichier local uniquement (pas de S3 ici)."""
-
     def __init__(self) -> None:
-        self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
+        self.bucket = os.getenv("S3_BUCKET")
+        if self.bucket:
+            import boto3
+            self.s3 = boto3.client("s3", region_name=os.getenv("AWS_REGION", "eu-west-3"))
+        else:
+            self.root = Path(os.getenv("LOCAL_DATALAKE", "datalake"))
 
     def exists(self, key: str) -> bool:
+        if self.bucket:
+            from botocore.exceptions import ClientError
+            try:
+                self.s3.head_object(Bucket=self.bucket, Key=key)
+                return True
+            except ClientError as e:
+                if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
+                    return False
+                raise
         return (self.root / key).exists()
 
     def put_bytes(self, key: str, body: bytes, content_type: str) -> int:
-        del content_type  # API stable ; inutilisé en local
         if key.endswith(".gz"):
             body = gzip.compress(body, compresslevel=6)
-        p = self.root / key
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(body)
+        if self.bucket:
+            extra = {"ContentEncoding": "gzip"} if key.endswith(".gz") else {}
+            self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=content_type, **extra)
+        else:
+            p = self.root / key
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(body)
         return len(body)
 
     def put_json(self, key: str, obj) -> int:
-        return self.put_bytes(
-            key,
-            json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"),
-            "application/json",
-        )
+        return self.put_bytes(key, json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"), "application/json")
 
     def delete_prefix(self, prefix: str) -> None:
-        shutil.rmtree(self.root / prefix, ignore_errors=True)
+        if self.bucket:
+            for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix + "/"):
+                objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+                if objs:
+                    self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs})
+        else:
+            shutil.rmtree(self.root / prefix, ignore_errors=True)
 
     def uri(self, key: str) -> str:
-        return str(self.root / key)
+        return f"s3://{self.bucket}/{key}" if self.bucket else str(self.root / key)
 
 
 # --------------------------------------------------------------------------- HTTP
