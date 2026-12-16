@@ -1,11 +1,11 @@
 """
-Liste les dernières données raw présentes dans le bucket S3 LocalStack.
+Liste les dernières données raw présentes sur HDFS.
 
 Arborescence attendue :
-    raw/<nom_api>/<timestamp_pipeline>/<fichiers>
+    /datalake/raw/<nom_api>/<timestamp_pipeline>/<fichiers>
 
-Pour chaque API sous raw/, on prend le timestamp le plus récent (ordre lexicographique
-OK avec le format %Y%m%dT%H%M%SZ) et on liste les fichiers de ce dossier.
+Pour chaque API sous raw/, on prend le timestamp le plus récent
+(format %Y%m%dT%H%M%SZ) et on liste les fichiers de ce dossier.
 
 Usage :
     python list_latest_raw.py
@@ -17,36 +17,53 @@ import logging
 import os
 from collections import defaultdict
 
-from ingestion.transfer_s3 import DEFAULT_BUCKET, DEFAULT_ENDPOINT, s3_client
+from ingestion.transfer_hdfs import (
+    DEFAULT_HDFS_BASE,
+    DEFAULT_NAMENODE_HTTP,
+    hdfs_client,
+)
 
 log = logging.getLogger("list_latest_raw")
 
 
 def run(
-    bucket: str | None = None,
-    endpoint_url: str | None = None,
-    raw_prefix: str = "raw/",
+    hdfs_base: str | None = None,
+    namenode_http: str | None = None,
+    raw_subdir: str = "raw",
 ) -> dict:
-    bucket = bucket or os.getenv("S3_BUCKET", DEFAULT_BUCKET)
-    endpoint = endpoint_url or os.getenv("S3_ENDPOINT_URL", DEFAULT_ENDPOINT)
-    client = s3_client(endpoint_url=endpoint)
+    base = (hdfs_base or os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE)).rstrip("/")
+    nn = namenode_http or os.getenv("HDFS_NAMENODE_HTTP", DEFAULT_NAMENODE_HTTP)
+    client = hdfs_client(namenode_http=nn)
 
+    raw_root = f"{base}/{raw_subdir}"
     # raw/<api>/<timestamp>/<fichier>
     by_api: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
 
-    paginator = client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=bucket, Prefix=raw_prefix):
-        for obj in page.get("Contents", []):
-            key = obj["Key"]
-            parts = key.split("/")
-            # raw / api / timestamp / fichier...
-            if len(parts) < 4:
+    try:
+        apis = client.list(raw_root)
+    except Exception as exc:  # dossier absent au premier run
+        log.warning("impossible de lister %s : %s", raw_root, exc)
+        return {
+            "namenode_http": nn,
+            "hdfs_base": base,
+            "latest_by_api": {},
+        }
+
+    for api in apis:
+        api_path = f"{raw_root}/{api}"
+        try:
+            timestamps = client.list(api_path)
+        except Exception:
+            continue
+        for ts in timestamps:
+            ts_path = f"{api_path}/{ts}"
+            try:
+                files = client.list(ts_path)
+            except Exception:
                 continue
-            _, api, ts, *rest = parts
-            filename = "/".join(rest)
-            if not filename or filename.endswith("/"):
-                continue
-            by_api[api][ts].append(key)
+            for name in files:
+                key = f"{raw_subdir}/{api}/{ts}/{name}"
+                by_api[api][ts].append(key)
 
     latest: dict[str, dict] = {}
     for api, runs in sorted(by_api.items()):
@@ -54,10 +71,10 @@ def run(
         files = sorted(runs[newest_ts])
         latest[api] = {
             "timestamp": newest_ts,
-            "prefix": f"raw/{api}/{newest_ts}/",
+            "prefix": f"{raw_subdir}/{api}/{newest_ts}/",
             "n_files": len(files),
             "files": files,
-            "uris": [f"s3://{bucket}/{k}" for k in files],
+            "uris": [f"hdfs://namenode:8020{base}/{k}" for k in files],
         }
         log.info(
             "dernières données %s @ %s → %d fichier(s)",
@@ -66,24 +83,24 @@ def run(
             len(files),
         )
         for k in files:
-            log.info("  - s3://%s/%s", bucket, k)
+            log.info("  - hdfs://namenode:8020%s/%s", base, k)
 
     if not latest:
-        log.warning("aucune donnée sous s3://%s/%s", bucket, raw_prefix)
+        log.warning("aucune donnée sous %s/%s", base, raw_subdir)
 
     return {
-        "bucket": bucket,
-        "endpoint": endpoint,
+        "namenode_http": nn,
+        "hdfs_base": base,
         "latest_by_api": latest,
     }
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Liste les derniers raw/* sur S3 LocalStack")
-    ap.add_argument("--bucket", help="nom du bucket")
+    ap = argparse.ArgumentParser(description="Liste les derniers raw/* sur HDFS")
+    ap.add_argument("--hdfs-base", help="racine HDFS")
     a = ap.parse_args()
-    summary = run(bucket=a.bucket)
+    summary = run(hdfs_base=a.hdfs_base)
     log.info("résumé : %s", summary)
 
 

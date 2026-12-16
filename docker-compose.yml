@@ -11,22 +11,121 @@ services:
       - AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS=admin:admin
       # true = DAG créé en pause ; false = actif dès la 1re découverte
       - DAG_PAUSED_UPON_CREATION=${DAG_PAUSED_UPON_CREATION:-false}
-      # LocalStack S3 (nom du service compose = hostname Docker)
-      - S3_ENDPOINT_URL=http://s3:4566
-      - S3_BUCKET=cfn-quickstart-bucket
-      - AWS_ACCESS_KEY_ID=test
-      - AWS_SECRET_ACCESS_KEY=test
-      - AWS_DEFAULT_REGION=eu-west-3
+      # HDFS (WebHDFS via NameNode)
+      - HDFS_NAMENODE_HTTP=http://namenode:9870
+      - HDFS_USER=root
+      - HDFS_BASE=/datalake
+      # Spark local + Delta (dans le même conteneur)
+      - JAVA_HOME=/usr/lib/jvm/java-21
+      - HDFS_DEFAULT_FS=hdfs://namenode:8020
+      - SPARK_MASTER=local[*]
+      - SPARK_DRIVER_MEMORY=2g
+      - DELTA_JARS=/opt/delta-jars/delta-spark_2.12-3.2.1.jar,/opt/delta-jars/delta-storage-3.2.1.jar
+      # Exposition usage → Elasticsearch / Kibana
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - KIBANA_URL=http://kibana:5601
     depends_on:
-      - s3
+      namenode:
+        condition: service_started
+      datanode1:
+        condition: service_started
+      datanode2:
+        condition: service_started
+      elasticsearch:
+        condition: service_healthy
 
-  s3:
-    build:
-      context: .
-      dockerfile: S3/Dockerfile
+  # --- Cluster HDFS simple (3 nœuds) : 1 NameNode + 2 DataNodes ---
+  namenode:
+    image: apache/hadoop:3.5.0
+    hostname: namenode
+    command: ["hdfs", "namenode"]
     ports:
-      - "4566:4566"   # LocalStack Gateway
-      - "4510-4559:4510-4559"   # external services port range
+      - "9870:9870"   # UI / WebHDFS
+      - "8020:8020"   # RPC HDFS
+    env_file:
+      - ./hadoop/config
     environment:
-      - LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN}
+      ENSURE_NAMENODE_DIR: "/tmp/hadoop-root/dfs/name"
 
+  datanode1:
+    image: apache/hadoop:3.5.0
+    hostname: datanode1
+    command: ["hdfs", "datanode"]
+    ports:
+      - "9864:9864"   # Download files from HDFS
+    env_file:
+      - ./hadoop/config
+    depends_on:
+      - namenode
+
+  datanode2:
+    image: apache/hadoop:3.5.0
+    hostname: datanode2
+    command: ["hdfs", "datanode"]
+    # Port HTTP interne 9865 (sinon conflit avec datanode1:9864 sur l'hôte).
+    # La redirection WebHDFS devient http://datanode2:9865/...
+    ports:
+      - "9865:9865"
+    env_file:
+      - ./hadoop/config
+    environment:
+      HDFS-SITE.XML_dfs.datanode.http.address: "0.0.0.0:9865"
+    depends_on:
+      - namenode
+
+  # --- Exposition métier (sujet Step 2.4) : usage → ES → Kibana ---
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - XPACK_SECURITY_ENABLED=false
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      # « available » ou « degraded » = API saved_objects utilisable
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:5601/api/status | grep -Eq '\"level\":\"(available|degraded)\"' || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  # Recrée les dashboards / data views à chaque up (idempotent, overwrite)
+  kibana-init:
+    image: python:3.12-slim
+    working_dir: /bootstrap
+    volumes:
+      - ./elk/kibana:/bootstrap:ro
+    environment:
+      - KIBANA_URL=http://kibana:5601
+    depends_on:
+      kibana:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/bootstrap/bootstrap.sh"]
+    restart: "no"
+
+volumes:
+  elasticsearch_data:

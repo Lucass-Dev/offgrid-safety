@@ -1,37 +1,43 @@
 """
-DAG Beacon — Off-Grid Safety : ingestion quotidienne des 8 sources -> datalake local -> S3 (LocalStack).
+DAG Beacon — Off-Grid Safety : ingestion des sources → datalake local → HDFS → format/usage → Kibana.
 
 Convention : raw/<api>/<timestamp du run>/ (timestamp = logical_date Airflow, ex. 20261216T053000Z),
 identique pour toutes les tâches d'un même run.
 
 Ordre :
-    ANFR (antennes) ──> Open-Meteo (météo sur les zones blanches calculées depuis l'ANFR du run)
-    IGN, Vigilance, ARCEP, VizieR, JPL, CelesTrak : indépendants, en parallèle
-    toutes les ingestions ──> transfer_to_s3 ──> list_latest_raw
+    En parallèle dès le départ :
+        ANFR, ARCEP, IGN, Vigilance, VizieR, JPL, CelesTrak
+    Puis :
+        ANFR ──> Open-Meteo (zones blanches calculées depuis l'ANFR du run)
+    Fan-in :
+        toutes les ingestions ──> transfer_to_hdfs
+            ──> format_ign / format_anfr
+            ──> combine_ign_relief ──> index_ign_relief
+            ──> index_anfr (formatted)
+            ──> index_manifests (toutes les APIs → api-*-runs)
+            ──> list_latest_raw
 
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
 toutes les 2 h (règle du site).
 
-Stockage : chaque ingestion écrit dans LOCAL_DATALAKE, puis transfer_s3 pousse tout vers S3.
-Si le service S3 ne répond pas (LocalStack/MinIO arrêté), transfer_to_s3 et list_latest_raw sont
-marqués « skipped » : les données restent dans le datalake local et le run reste un succès.
-Les scripts écrivent directement sur S3 si S3_BUCKET est défini : local_datalake() le retire donc
+Stockage : chaque ingestion écrit dans LOCAL_DATALAKE, puis transfer_hdfs pousse vers HDFS.
+Les scripts peuvent aussi écrire sur S3 si S3_BUCKET est défini : local_datalake() le retire donc
 pendant les ingestions (sinon Open-Meteo ne trouverait pas l'ANFR en local).
 """
 import os
-import socket
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from airflow.sdk import dag, get_current_context, task
 from airflow.timetables.trigger import DeltaTriggerTimetable
 
-try:                                           # Airflow 3
-    from airflow.sdk.exceptions import AirflowSkipException
-except ImportError:                            # compatibilité
-    from airflow.exceptions import AirflowSkipException
-
+from combination.ign_relief import run as run_combine_ign_relief
+from formatting.anfr_antennes import run as run_format_anfr
+from formatting.ign_altimetrie import run as run_format_ign
+from indexing.anfr_antennes import run as run_index_anfr
+from indexing.ign_relief import run as run_index_ign_relief
+from indexing.manifests import run as run_index_manifests
 from ingestion.anfr_antennes import run as run_anfr_antennes
 from ingestion.arcep_couverture import run as run_arcep_couverture
 from ingestion.celestrak_gp import run as run_celestrak_gp
@@ -40,7 +46,7 @@ from ingestion.jpl_de421 import run as run_jpl_de421
 from ingestion.list_latest_raw import run as run_list_latest_raw
 from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
 from ingestion.open_meteo import run as run_open_meteo
-from ingestion.transfer_s3 import run as run_transfer_s3
+from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
 
 
@@ -56,24 +62,13 @@ def env_flag(name: str, default: str = "false") -> bool:
 
 @contextmanager
 def local_datalake():
-    """Pendant une ingestion : écriture dans LOCAL_DATALAKE (le transfert S3 est fait à la fin)."""
+    """Pendant une ingestion : écriture dans LOCAL_DATALAKE (le transfert HDFS est fait à la fin)."""
     saved = os.environ.pop("S3_BUCKET", None)
     try:
         yield
     finally:
         if saved is not None:
             os.environ["S3_BUCKET"] = saved
-
-
-def s3_reachable(timeout_s: float = 3.0) -> bool:
-    """Le service S3 (LocalStack / MinIO) répond-il ? Sinon on garde les données en local."""
-    from urllib.parse import urlparse
-    url = urlparse(os.getenv("S3_ENDPOINT_URL", "http://s3:4566"))
-    try:
-        with socket.create_connection((url.hostname, url.port or 80), timeout=timeout_s):
-            return True
-    except OSError:
-        return False
 
 
 @dag(
@@ -140,34 +135,65 @@ def offgrid_safety_datalake():
         with local_datalake():
             return run_celestrak_gp(pipeline_ts=pipeline_timestamp())
 
-    # ------------------------------------------------------------------ stockage
+    # ------------------------------------------------------------------ stockage HDFS + couches formatted / usage
     @task(execution_timeout=timedelta(hours=1))
-    def transfer_to_s3(_anfr, _meteo, _arcep, _ign, _vigilance, _vizier, _jpl, _celestrak):
-        # Après toutes les ingestions : pousse le datalake local vers S3 (si le service répond)
-        if not s3_reachable():
-            raise AirflowSkipException(
-                f"S3 injoignable ({os.getenv('S3_ENDPOINT_URL')}) : données conservées dans "
-                f"{os.getenv('LOCAL_DATALAKE')}")
-        return run_transfer_s3()
+    def transfer_to_hdfs(_ingestions: list):
+        # Fan-in : attend la liste des ingestions (parallèles), puis pousse vers HDFS
+        return run_transfer_hdfs()
 
     @task
-    def list_latest_raw(_transfer):
-        # Vérifie / affiche les derniers fichiers raw/* présents sur S3
+    def format_ign_delta(_transfer):
+        return run_format_ign(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_anfr_delta(_transfer):
+        return run_format_anfr(ingest_ts=pipeline_timestamp())
+
+    @task
+    def combine_ign_relief(_fmt_ign):
+        # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
+        return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_ign_relief(_usage_ign):
+        # Exposition métier : usage → Elasticsearch → Kibana
+        return run_index_ign_relief(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_anfr_antennes(_fmt_anfr):
+        # Détail ANFR formatted → api-anfr (échantillon plafonné)
+        return run_index_anfr(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_api_manifests(_xfer):
+        # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
+        return run_index_manifests(ingest_ts=pipeline_timestamp())
+
+    @task
+    def list_latest_raw(_fmt_anfr, _indexed_ign, _indexed_anfr, _indexed_runs):
+        # Vérifie / affiche les derniers fichiers raw/* présents sur HDFS
         return run_list_latest_raw()
 
+    # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
-    meteo = ingestion_open_meteo(anfr)
-    xfer = transfer_to_s3(
-        anfr,
-        meteo,
-        ingestion_arcep_couverture(),
-        ingestion_ign_altimetrie(),
-        ingestion_meteofrance_vigilance(),
-        ingestion_vizier_hipparcos(),
-        ingestion_jpl_de421(),
-        ingestion_celestrak_gp(),
+    arcep = ingestion_arcep_couverture()
+    ign = ingestion_ign_altimetrie()
+    vigilance = ingestion_meteofrance_vigilance()
+    vizier = ingestion_vizier_hipparcos()
+    jpl = ingestion_jpl_de421()
+    celestrak = ingestion_celestrak_gp()
+    meteo = ingestion_open_meteo(anfr)  # seule dépendance entre ingestions
+
+    xfer = transfer_to_hdfs(
+        [anfr, meteo, arcep, ign, vigilance, vizier, jpl, celestrak]
     )
-    list_latest_raw(xfer)
+    fmt_ign = format_ign_delta(xfer)
+    fmt_anfr = format_anfr_delta(xfer)
+    usage_ign = combine_ign_relief(fmt_ign)
+    indexed_ign = index_ign_relief(usage_ign)
+    indexed_anfr = index_anfr_antennes(fmt_anfr)
+    indexed_runs = index_api_manifests(xfer)
+    list_latest_raw(fmt_anfr, indexed_ign, indexed_anfr, indexed_runs)
 
 
 offgrid_safety_datalake()

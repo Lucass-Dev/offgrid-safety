@@ -1,0 +1,32 @@
+{
+  "index_patterns": ["usage-ign-relief*"],
+  "priority": 300,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "cell_id": { "type": "keyword" },
+        "ingest_ts": { "type": "keyword" },
+        "terrain_class": { "type": "keyword" },
+        "lat": { "type": "double" },
+        "lon": { "type": "double" },
+        "location": { "type": "geo_point" },
+        "center_z": { "type": "double" },
+        "n_points": { "type": "integer" },
+        "n_valid": { "type": "integer" },
+        "n_nodata": { "type": "integer" },
+        "fill_ratio": { "type": "double" },
+        "z_min": { "type": "double" },
+        "z_max": { "type": "double" },
+        "z_mean": { "type": "double" },
+        "z_range": { "type": "double" },
+        "combined_at": { "type": "date" },
+        "indexed_at": { "type": "date" }
+      }
+    }
+  }
+}
