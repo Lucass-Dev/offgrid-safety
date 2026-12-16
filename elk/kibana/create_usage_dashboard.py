@@ -24,6 +24,27 @@ def req(method: str, path: str, body: dict | None = None):
         return resp.status, json.loads(raw) if raw else {}
 
 
+def ensure_data_view() -> None:
+    """Data view usage — nécessaire avant les panels (bootstrap Docker)."""
+    body = {
+        "data_view": {
+            "id": DV,
+            "title": f"{DV}*",
+            "name": "IGN relief (usage)",
+            "timeFieldName": "@timestamp",
+        }
+    }
+    try:
+        status, _ = req("POST", "/api/data_views/data_view", body)
+        print(f"data view {DV}: HTTP {status}")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")
+        if e.code in (400, 409) or "duplicate" in detail.lower() or "already" in detail.lower():
+            print(f"data view {DV}: déjà présent")
+        else:
+            raise
+
+
 def default_params(vis_type: str) -> dict:
     if vis_type == "metric":
         return {
@@ -325,6 +346,7 @@ def ensure_altitude_map() -> None:
 
 
 def main() -> None:
+    ensure_data_view()
     upsert_vis(
         "offgrid-metric-cells",
         "Cellules IGN (usage)",

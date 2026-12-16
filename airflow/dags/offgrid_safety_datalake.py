@@ -5,12 +5,17 @@ Convention : raw/<api>/<timestamp du run>/ (timestamp = logical_date Airflow, ex
 identique pour toutes les tâches d'un même run.
 
 Ordre :
-    ANFR (antennes) ──> Open-Meteo (météo sur les zones blanches calculées depuis l'ANFR du run)
-    IGN, Vigilance, ARCEP, VizieR, JPL, CelesTrak : indépendants, en parallèle
-    toutes les ingestions ──> transfer_to_hdfs
-        ──> format_ign / format_anfr
-        ──> combine_ign_relief ──> index_ign_relief
-        ──> list_latest_raw
+    En parallèle dès le départ :
+        ANFR, ARCEP, IGN, Vigilance, VizieR, JPL, CelesTrak
+    Puis :
+        ANFR ──> Open-Meteo (zones blanches calculées depuis l'ANFR du run)
+    Fan-in :
+        toutes les ingestions ──> transfer_to_hdfs
+            ──> format_ign / format_anfr
+            ──> combine_ign_relief ──> index_ign_relief
+            ──> index_anfr (formatted)
+            ──> index_manifests (toutes les APIs → api-*-runs)
+            ──> list_latest_raw
 
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
@@ -30,7 +35,9 @@ from airflow.timetables.trigger import DeltaTriggerTimetable
 from combination.ign_relief import run as run_combine_ign_relief
 from formatting.anfr_antennes import run as run_format_anfr
 from formatting.ign_altimetrie import run as run_format_ign
+from indexing.anfr_antennes import run as run_index_anfr
 from indexing.ign_relief import run as run_index_ign_relief
+from indexing.manifests import run as run_index_manifests
 from ingestion.anfr_antennes import run as run_anfr_antennes
 from ingestion.arcep_couverture import run as run_arcep_couverture
 from ingestion.celestrak_gp import run as run_celestrak_gp
@@ -130,8 +137,8 @@ def offgrid_safety_datalake():
 
     # ------------------------------------------------------------------ stockage HDFS + couches formatted / usage
     @task(execution_timeout=timedelta(hours=1))
-    def transfer_to_hdfs(_anfr, _meteo, _arcep, _ign, _vigilance, _vizier, _jpl, _celestrak):
-        # Après toutes les ingestions : pousse le datalake local vers HDFS
+    def transfer_to_hdfs(_ingestions: list):
+        # Fan-in : attend la liste des ingestions (parallèles), puis pousse vers HDFS
         return run_transfer_hdfs()
 
     @task
@@ -153,27 +160,40 @@ def offgrid_safety_datalake():
         return run_index_ign_relief(ingest_ts=pipeline_timestamp())
 
     @task
-    def list_latest_raw(_fmt_anfr, _indexed):
+    def index_anfr_antennes(_fmt_anfr):
+        # Détail ANFR formatted → api-anfr (échantillon plafonné)
+        return run_index_anfr(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_api_manifests(_xfer):
+        # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
+        return run_index_manifests(ingest_ts=pipeline_timestamp())
+
+    @task
+    def list_latest_raw(_fmt_anfr, _indexed_ign, _indexed_anfr, _indexed_runs):
         # Vérifie / affiche les derniers fichiers raw/* présents sur HDFS
         return run_list_latest_raw()
 
+    # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
-    meteo = ingestion_open_meteo(anfr)
+    arcep = ingestion_arcep_couverture()
+    ign = ingestion_ign_altimetrie()
+    vigilance = ingestion_meteofrance_vigilance()
+    vizier = ingestion_vizier_hipparcos()
+    jpl = ingestion_jpl_de421()
+    celestrak = ingestion_celestrak_gp()
+    meteo = ingestion_open_meteo(anfr)  # seule dépendance entre ingestions
+
     xfer = transfer_to_hdfs(
-        anfr,
-        meteo,
-        ingestion_arcep_couverture(),
-        ingestion_ign_altimetrie(),
-        ingestion_meteofrance_vigilance(),
-        ingestion_vizier_hipparcos(),
-        ingestion_jpl_de421(),
-        ingestion_celestrak_gp(),
+        [anfr, meteo, arcep, ign, vigilance, vizier, jpl, celestrak]
     )
     fmt_ign = format_ign_delta(xfer)
     fmt_anfr = format_anfr_delta(xfer)
     usage_ign = combine_ign_relief(fmt_ign)
-    indexed = index_ign_relief(usage_ign)
-    list_latest_raw(fmt_anfr, indexed)
+    indexed_ign = index_ign_relief(usage_ign)
+    indexed_anfr = index_anfr_antennes(fmt_anfr)
+    indexed_runs = index_api_manifests(xfer)
+    list_latest_raw(fmt_anfr, indexed_ign, indexed_anfr, indexed_runs)
 
 
 offgrid_safety_datalake()

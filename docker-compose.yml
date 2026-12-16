@@ -101,6 +101,31 @@ services:
     depends_on:
       elasticsearch:
         condition: service_healthy
+    healthcheck:
+      # « available » ou « degraded » = API saved_objects utilisable
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:5601/api/status | grep -Eq '\"level\":\"(available|degraded)\"' || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  # Recrée les dashboards / data views à chaque up (idempotent, overwrite)
+  kibana-init:
+    image: python:3.12-slim
+    working_dir: /bootstrap
+    volumes:
+      - ./elk/kibana:/bootstrap:ro
+    environment:
+      - KIBANA_URL=http://kibana:5601
+    depends_on:
+      kibana:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/bootstrap/bootstrap.sh"]
+    restart: "no"
 
 volumes:
   elasticsearch_data:

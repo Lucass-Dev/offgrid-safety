@@ -1,0 +1,109 @@
+{
+  "description": "Catalogue datavis Kibana — une exposition par API du datalake Beacon",
+  "convention": {
+    "runs_index": "api-<name>-runs",
+    "detail_index": "api-<name> | usage-<name>-*",
+    "time_field": "@timestamp"
+  },
+  "apis": [
+    {
+      "id": "anfr",
+      "title": "ANFR — Antennes mobiles",
+      "raw_path": "raw/anfr",
+      "detail_index": "api-anfr",
+      "runs_index": "api-anfr-runs",
+      "panels": [
+        "KPI : nb antennes indexées",
+        "Camembert : génération (2G/3G/4G/5G)",
+        "Camembert : opérateur (adm_lb_nom)",
+        "Table : top départements",
+        "Carte chaleur / points : location"
+      ]
+    },
+    {
+      "id": "ign",
+      "title": "IGN — Altimétrie / relief",
+      "raw_path": "raw/ign",
+      "detail_index": "usage-ign-relief",
+      "runs_index": "api-ign-runs",
+      "panels": [
+        "KPI : cellules, z_mean, fill_ratio",
+        "Donut : terrain_class",
+        "Carte chaleur altitude",
+        "Table : top relief"
+      ]
+    },
+    {
+      "id": "openmeteo",
+      "title": "Open-Meteo — Météo zones blanches",
+      "raw_path": "raw/openmeteo",
+      "detail_index": "api-openmeteo",
+      "runs_index": "api-openmeteo-runs",
+      "panels": [
+        "KPI : cellules / lots ingérés",
+        "Timeline : runs",
+        "À enrichir après formatage (temp, vent, precip)"
+      ]
+    },
+    {
+      "id": "vigilance",
+      "title": "Météo-France — Vigilance",
+      "raw_path": "raw/vigilance",
+      "detail_index": "api-vigilance",
+      "runs_index": "api-vigilance-runs",
+      "panels": [
+        "KPI : dernier run",
+        "Timeline : runs",
+        "À enrichir : niveaux par département"
+      ]
+    },
+    {
+      "id": "arcep",
+      "title": "ARCEP — Couverture mobile",
+      "raw_path": "raw/arcep",
+      "detail_index": "api-arcep",
+      "runs_index": "api-arcep-runs",
+      "panels": [
+        "KPI : taille / fichiers du trimestre",
+        "Timeline : runs (trimestriel)",
+        "Détail volumineux : rester sur manifests + agrégats"
+      ]
+    },
+    {
+      "id": "celestrak",
+      "title": "CelesTrak — Orbites satcom",
+      "raw_path": "raw/celestrak",
+      "detail_index": "api-celestrak",
+      "runs_index": "api-celestrak-runs",
+      "panels": [
+        "KPI : satellites par groupe",
+        "Camembert : Globalstar / Iridium / Inmarsat / Alphasat",
+        "Timeline : fraîcheur des orbites"
+      ]
+    },
+    {
+      "id": "vizier",
+      "title": "VizieR — Hipparcos (étoiles)",
+      "raw_path": "raw/vizier",
+      "detail_index": "api-vizier",
+      "runs_index": "api-vizier-runs",
+      "panels": [
+        "KPI : nb étoiles",
+        "Histogramme : magnitude V",
+        "Timeline : runs (référence)"
+      ]
+    },
+    {
+      "id": "jpl",
+      "title": "JPL — Éphéméride DE421",
+      "raw_path": "raw/jpl",
+      "detail_index": "api-jpl",
+      "runs_index": "api-jpl-runs",
+      "panels": [
+        "KPI : présence fichier / taille",
+        "Timeline : runs (référence)",
+        "Fichier binaire : pas de carte métier"
+      ]
+    }
+  ]
+}
