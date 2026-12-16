@@ -43,6 +43,8 @@ services:
     image: apache/hadoop:3.5.0
     hostname: datanode1
     command: ["hdfs", "datanode"]
+    ports:
+      - "9864:9864"   # Download files from HDFS
     env_file:
       - ./hadoop/config
     depends_on:
@@ -52,7 +54,57 @@ services:
     image: apache/hadoop:3.5.0
     hostname: datanode2
     command: ["hdfs", "datanode"]
+    # Port HTTP interne 9865 (sinon conflit avec datanode1:9864 sur l'hôte).
+    # La redirection WebHDFS devient http://datanode2:9865/...
+    ports:
+      - "9865:9865"
     env_file:
       - ./hadoop/config
+    environment:
+      HDFS-SITE.XML_dfs.datanode.http.address: "0.0.0.0:9865"
     depends_on:
       - namenode
+
+  # --- Observabilité : logs de TOUS les conteneurs ---
+  # Vector (API Docker) → Elasticsearch → Kibana
+  # (Logstash retiré : OOM / boucle sur ses propres logs sous Docker Desktop)
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - XPACK_SECURITY_ENABLED=false
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  vector:
+    image: timberio/vector:0.34.1-alpine
+    command: ["--config", "/etc/vector/vector.toml"]
+    volumes:
+      - ./elk/vector/vector.toml:/etc/vector/vector.toml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  elasticsearch_data:

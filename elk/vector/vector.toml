@@ -1,0 +1,92 @@
+# Logs de tous les conteneurs via l'API Docker → Elasticsearch
+# (compatible driver "local" de Docker Desktop)
+#
+# Un index ES par service Compose :
+#   container-logs-airflow-2026.12.16
+#   container-logs-datanode1-2026.12.16
+# → un data view Kibana par service : container-logs-airflow-*, etc.
+
+[sources.docker_logs]
+type = "docker_logs"
+docker_host = "unix:///var/run/docker.sock"
+# Noms Compose exacts (substring ne marche pas toujours)
+exclude_containers = [
+  "offgrid-safety-elasticsearch-1",
+  "offgrid-safety-kibana-1",
+  "offgrid-safety-logstash-1",
+  "offgrid-safety-filebeat-1",
+  "offgrid-safety-vector-1",
+]
+
+[transforms.parse]
+type = "remap"
+inputs = ["docker_logs"]
+source = '''
+  name = to_string(.container_name) ?? "unknown"
+  msg = to_string(.message) ?? ""
+
+  .container_name = name
+  .container_id = to_string(.container_id) ?? ""
+  .container_image = to_string(.image) ?? ""
+  .stream = to_string(.stream) ?? ""
+  .log_message = msg
+  .message = msg
+
+  # offgrid-safety-airflow-1 → airflow ; offgrid-safety-datanode1-1 → datanode1
+  parts = split(name, "-")
+  if length(parts) >= 4 && parts[0] == "offgrid" && parts[1] == "safety" {
+    .service = join!(slice!(parts, 2, -1), "-")
+  } else {
+    .service = name
+  }
+
+  # Filet de sécurité anti-bruit stack observabilité
+  if includes(["elasticsearch", "kibana", "logstash", "filebeat", "vector"], .service) {
+    abort
+  }
+
+  if match(msg, r'(?i)\b(ERROR|FATAL|CRITICAL)\b') {
+    .log_level = "ERROR"
+  } else if match(msg, r'(?i)\bWARN(ING)?\b') {
+    .log_level = "WARN"
+  } else if match(msg, r'(?i)\bINFO\b') {
+    .log_level = "INFO"
+  } else if match(msg, r'(?i)\bDEBUG\b') {
+    .log_level = "DEBUG"
+  }
+
+  if match(msg, r'^\{') {
+    parsed, err = parse_json(msg)
+    if err == null && is_object(parsed) {
+      if exists(parsed.message) {
+        .log_message = to_string(parsed.message) ?? msg
+      }
+      if exists(parsed.level) {
+        .log_level = upcase(to_string(parsed.level) ?? "")
+      }
+      if exists(parsed.event) {
+        .log_event = to_string(parsed.event) ?? ""
+      }
+    }
+  }
+
+  # Kibana Attend @timestamp (pas timestamp Vector)
+  if exists(.timestamp) {
+    .@timestamp = del(.timestamp)
+  }
+
+  # Ne pas indexer les métadonnées Docker volumineuses
+  del(.label)
+  del(.labels)
+  del(.image)
+  del(.container_created_at)
+'''
+
+[sinks.to_elasticsearch]
+type = "elasticsearch"
+inputs = ["parse"]
+endpoints = ["http://elasticsearch:9200"]
+mode = "bulk"
+# Index séparé par service → data view Kibana dédié
+bulk.index = "container-logs-{{ service }}-%Y.%m.%d"
+api_version = "v8"
