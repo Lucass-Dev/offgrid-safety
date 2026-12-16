@@ -4,8 +4,10 @@ from datetime import UTC, datetime, timedelta
 from airflow.sdk import dag, get_current_context, task
 from airflow.timetables.trigger import DeltaTriggerTimetable
 
+from combination.ign_relief import run as run_combine_ign_relief
 from formatting.anfr_antennes import run as run_format_anfr
 from formatting.ign_altimetrie import run as run_format_ign
+from indexing.ign_relief import run as run_index_ign_relief
 from ingestion.anfr_antennes import run as run_anfr_antennes
 from ingestion.ign_altimetrie import grid_cells, run as run_ign_altimetrie
 from ingestion.list_latest_raw import run as run_list_latest_raw
@@ -56,7 +58,17 @@ def offgrid_safety_datalake():
         return run_format_anfr(ingest_ts=pipeline_timestamp())
 
     @task
-    def list_latest_raw(_fmt_ign, _fmt_anfr):
+    def combine_ign_relief(_fmt_ign):
+        # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
+        return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_ign_relief(_usage_ign):
+        # Exposition métier : usage → Elasticsearch → Kibana
+        return run_index_ign_relief(ingest_ts=pipeline_timestamp())
+
+    @task
+    def list_latest_raw(_fmt_anfr, _indexed):
         # Vérifie / affiche les derniers fichiers raw/* présents sur HDFS
         return run_list_latest_raw()
 
@@ -65,7 +77,9 @@ def offgrid_safety_datalake():
     xfer = transfer_to_hdfs(ign, anfr)
     fmt_ign = format_ign_delta(xfer)
     fmt_anfr = format_anfr_delta(xfer)
-    list_latest_raw(fmt_ign, fmt_anfr)
+    usage_ign = combine_ign_relief(fmt_ign)
+    indexed = index_ign_relief(usage_ign)
+    list_latest_raw(fmt_anfr, indexed)
 
 
 offgrid_safety_datalake()

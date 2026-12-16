@@ -21,10 +21,18 @@ services:
       - SPARK_MASTER=local[*]
       - SPARK_DRIVER_MEMORY=2g
       - DELTA_JARS=/opt/delta-jars/delta-spark_2.12-3.2.1.jar,/opt/delta-jars/delta-storage-3.2.1.jar
+      # Exposition usage → Elasticsearch / Kibana
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - KIBANA_URL=http://kibana:5601
     depends_on:
-      - namenode
-      - datanode1
-      - datanode2
+      namenode:
+        condition: service_started
+      datanode1:
+        condition: service_started
+      datanode2:
+        condition: service_started
+      elasticsearch:
+        condition: service_healthy
 
   # --- Cluster HDFS simple (3 nœuds) : 1 NameNode + 2 DataNodes ---
   namenode:
@@ -65,9 +73,7 @@ services:
     depends_on:
       - namenode
 
-  # --- Observabilité : logs de TOUS les conteneurs ---
-  # Vector (API Docker) → Elasticsearch → Kibana
-  # (Logstash retiré : OOM / boucle sur ses propres logs sous Docker Desktop)
+  # --- Exposition métier (sujet Step 2.4) : usage → ES → Kibana ---
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
     environment:
@@ -92,16 +98,6 @@ services:
       - XPACK_SECURITY_ENABLED=false
     ports:
       - "5601:5601"
-    depends_on:
-      elasticsearch:
-        condition: service_healthy
-
-  vector:
-    image: timberio/vector:0.34.1-alpine
-    command: ["--config", "/etc/vector/vector.toml"]
-    volumes:
-      - ./elk/vector/vector.toml:/etc/vector/vector.toml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       elasticsearch:
         condition: service_healthy
