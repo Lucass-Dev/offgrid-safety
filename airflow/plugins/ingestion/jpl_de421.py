@@ -13,10 +13,10 @@ SOURCE (sans clé) — même fichier, serveurs essayés dans l'ordre :
     Domaine public (NASA/JPL).
 
 ÉCRIT (fichier tel que publié, non transformé) :
-    raw/jpl/ephemerides_de421/<yyyyMMdd>/de421.bsp
-    raw/jpl/ephemerides_de421/<yyyyMMdd>/_manifest.json     écrit en DERNIER
+    raw/jpl/<timestamp_pipeline>/de421.bsp
+    raw/jpl/<timestamp_pipeline>/_manifest.json     écrit en DERNIER
 
-DONNÉE DE RÉFÉRENCE : l'éphéméride ne change pas. Si elle est déjà ingérée (n'importe quelle date),
+DONNÉE DE RÉFÉRENCE : l'éphéméride ne change pas. Si elle est déjà ingérée (n'importe quel run précédent),
 le run du jour ne refait rien (0 téléchargement) ; --force pour réingérer.
 Contrôles (lecture de l'en-tête SPK, sans librairie) : format DAF/SPK, présence du Soleil (10),
 de la Lune (301), de la Terre (399) et du barycentre Terre-Lune (3), couverture incluant la date du run.
@@ -35,6 +35,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import struct
 import time
@@ -57,8 +58,17 @@ J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)      # origine du temps de
 CHUNK = 256 * 1024
 TIMEOUT_S = (10, 120)
 MAX_RETRIES = 2
-LAYER, GROUP, ENTITY = "raw", "jpl", "ephemerides_de421"
+LAYER, API = "raw", "jpl"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # =========================================================================== stockage
@@ -244,7 +254,7 @@ def check(data: bytes, run_date: date) -> dict:
 
 # =========================================================================== run
 def existing_reference(store: Storage) -> str | None:
-    base = f"{LAYER}/{GROUP}/{ENTITY}"
+    base = f"{LAYER}/{API}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if store.exists(key) and store.exists(f"{base}/{d}/{FILENAME}"):
@@ -252,12 +262,13 @@ def existing_reference(store: Storage) -> str | None:
     return None
 
 
-def run(run_date: date | None = None, force: bool = False) -> str:
+def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
     """Point d'entrée (CLI et tâche Airflow). Retourne l'emplacement du manifeste."""
     t0 = time.monotonic()
-    run_date = run_date or datetime.now(timezone.utc).date()
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     log.info("[1/4] éphéméride %s (Soleil, Lune, Terre)", FILENAME)
@@ -282,7 +293,7 @@ def run(run_date: date | None = None, force: bool = False) -> str:
     log.info("[4/4] écriture -> %s", store.uri(key))
     store.put_bytes(key, data, "application/octet-stream")
     store.put_json(manifest_key, {
-        "source": "jpl-de421", "run_date": run_date.isoformat(), "url": url,
+        "source": "jpl-de421", "run_date": run_date.isoformat(), "pipeline_ts": ts, "url": url,
         "files": [key], "md5": hashlib.md5(data).hexdigest(), "sha256": hashlib.sha256(data).hexdigest(),
         "quality": quality,
         "usage": "Skyfield : load('de421.bsp') -> Soleil/Lune (nuit, crépuscules, phase lunaire), "

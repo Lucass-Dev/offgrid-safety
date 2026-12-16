@@ -15,11 +15,12 @@ SOURCE (sans clé, stockage objet public OVH, API S3) :
     Licence Ouverte Etalab 2.0 — « Source : Arcep ».
 
 ÉCRIT (fichiers tels que publiés : la couche raw ne transforme rien) :
-    raw/arcep/couverture_mobile/<yyyyMMdd fin de trimestre>/<techno>_<usage>/<fichier>.gpkg.7z
-    raw/arcep/couverture_mobile/<yyyyMMdd>/_manifest.json      écrit en DERNIER
+    raw/arcep/<timestamp_pipeline>/<techno>_<usage>/<fichier>.gpkg.7z
+    raw/arcep/<timestamp_pipeline>/_manifest.json      écrit en DERNIER (trimestres sources indiqués dedans)
 
-GARANTIES : dernier trimestre trouvé automatiquement pour chaque produit ; reprise (fichier déjà
-présent avec la bonne taille = sauté) ; idempotent ; contrôle taille + MD5 (ETag S3) ; progression.
+GARANTIES : dernier trimestre trouvé automatiquement pour chaque produit ; si un run précédent a déjà
+ingéré exactement ces fichiers, rien n'est retéléchargé (l'ARCEP ne publie qu'une fois par trimestre) ;
+reprise (fichier déjà présent avec la bonne taille = sauté) ; contrôle taille + MD5 (ETag S3) ; progression.
 Volume : ~2 Go (4 opérateurs x 2 produits, 150-350 Mo chacun).
 
 STOCKAGE : S3 si S3_BUCKET est défini (S3_ENDPOINT_URL pour MinIO), sinon ./datalake (ou LOCAL_DATALAKE).
@@ -60,8 +61,17 @@ MIN_SIZE = 10 * 1024 * 1024       # un fichier métropole fait au moins 10 Mo ; 
 CHUNK = 1024 * 1024
 TIMEOUT_S = 120
 MAX_RETRIES = 4
-LAYER, GROUP, ENTITY = "raw", "arcep", "couverture_mobile"
+LAYER, API = "raw", "arcep"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # =========================================================================== stockage
@@ -116,6 +126,17 @@ class Storage:
             dest = self.root / key
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(path), str(dest))
+
+    def list_dirs(self, prefix: str) -> list[str]:
+        """Sous-dossiers directs de `prefix` (ici : les timestamps des runs précédents)."""
+        if not self.bucket:
+            d = self.root / prefix
+            return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.exists() else []
+        out = []
+        for page in self.s3.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket, Prefix=prefix + "/", Delimiter="/"):
+            out += [c["Prefix"].rstrip("/").rsplit("/", 1)[-1] for c in page.get("CommonPrefixes", [])]
+        return sorted(out)
 
     def tmp_dir(self) -> Path:
         if self.bucket:
@@ -261,11 +282,23 @@ def download(s: requests.Session, f: dict, tmp: Path, done_before: int, total: i
 
 
 # =========================================================================== run
+def previous_ingestion(store: Storage, source_keys: list[str], ts: str) -> str | None:
+    """Manifeste d'un run précédent contenant exactement les mêmes fichiers ARCEP (même trimestre)."""
+    base = f"{LAYER}/{API}"
+    for d in reversed(store.list_dirs(base)):
+        key = f"{base}/{d}/_manifest.json"
+        if d != ts and TS_RE.match(d) and store.exists(key):
+            if sorted(x["source_key"] for x in store.get_json(key).get("files", [])) == sorted(source_keys):
+                return key
+    return None
+
+
 def run(run_date: date | None = None, products: list[str] | None = None, operators: list[str] | None = None,
-        quarter: str | None = None, force: bool = False) -> str:
+        quarter: str | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
     """Point d'entrée (CLI et tâche Airflow). Retourne l'emplacement du manifeste."""
     t0 = time.monotonic()
-    run_date = run_date or datetime.now(timezone.utc).date()
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     products = products or DEFAULT_PRODUCTS
     store = Storage()
 
@@ -273,8 +306,7 @@ def run(run_date: date | None = None, products: list[str] | None = None, operato
         s.headers.update(UA)
         log.info("[1/4] recherche du dernier trimestre publié (%s)", ", ".join(products))
         chosen = select(s, products, operators, quarter)
-        ref_q = max(f["quarter"] for fs in chosen.values() for f in fs)
-        prefix = f"{LAYER}/{GROUP}/{ENTITY}/{quarter_date(ref_q)}"
+        prefix = f"{LAYER}/{API}/{ts}"
         manifest_key = f"{prefix}/_manifest.json"
         files = [f for fs in chosen.values() for f in fs]
         total = sum(f["size"] for f in files)
@@ -284,11 +316,15 @@ def run(run_date: date | None = None, products: list[str] | None = None, operato
 
         if force:
             store.delete_prefix(prefix)
-        elif store.exists(manifest_key):
-            old = store.get_json(manifest_key)
-            if sorted(x["source_key"] for x in old.get("files", [])) == sorted(f["key"] for f in files):
+        else:
+            if store.exists(manifest_key):
                 log.info("    déjà ingéré (%s) : rien à faire", store.uri(manifest_key))
                 return store.uri(manifest_key)
+            prev = previous_ingestion(store, [f["key"] for f in files], ts)
+            if prev:
+                log.info("    ces fichiers sont déjà ingérés (%s) : pas de nouveau trimestre, rien à faire",
+                         store.uri(prev))
+                return store.uri(prev)
 
         log.info("[2/4] téléchargement : %d fichiers, %.2f Go -> %s", len(files), total / 1e9, store.uri(prefix))
         written, done, reused = [], 0, 0
@@ -321,7 +357,7 @@ def run(run_date: date | None = None, products: list[str] | None = None, operato
 
     log.info("[4/4] écriture du manifeste")
     store.put_json(manifest_key, {
-        "source": "arcep-couvertures-theoriques", "run_date": run_date.isoformat(),
+        "source": "arcep-couvertures-theoriques", "run_date": run_date.isoformat(), "pipeline_ts": ts,
         "endpoint": f"{ENDPOINT}/{ROOT_PREFIX}", "zone": ZONE, "projection": "EPSG:2154 (Lambert-93)",
         "format": "GeoPackage compressé 7z (non transformé)",
         "quarters": {p: fs[0]["quarter"] for p, fs in chosen.items()},

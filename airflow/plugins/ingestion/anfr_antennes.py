@@ -28,6 +28,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from datetime import date, datetime, timezone
@@ -47,7 +48,16 @@ PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus 
 TIMEOUT_S = 300
 MAX_RETRIES = 4
 LAYER, API = "raw", "anfr"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # --------------------------------------------------------------------------- stockage
@@ -248,14 +258,9 @@ def probe() -> None:
 
 
 # --------------------------------------------------------------------------- run
-def run(
-    run_date: date | None = None,
-    force: bool = False,
-    pipeline_ts: str | None = None,
-) -> str:
-    run_date = run_date or datetime.now(timezone.utc).date()
-    # timestamp de déclenchement du pipeline (ex. 20261209T184100Z)
-    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
     prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
@@ -294,6 +299,7 @@ def run(
     store.put_json(manifest_key, {
         "source": "anfr-reseaux-mobiles",
         "run_date": run_date.isoformat(),
+        "pipeline_ts": ts,
         "endpoint": f"{BASE}/search/",
         "resource_id": RESOURCE_ID,
         "filters": {"refine.generation": GENERATIONS},

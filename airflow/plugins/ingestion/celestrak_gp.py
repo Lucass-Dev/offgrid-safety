@@ -17,10 +17,11 @@ SOURCE (sans clé) : https://celestrak.org/NORAD/elements/gp.php?GROUP=<groupe>&
     groupe plus d'une fois toutes les 2 h. Un 403 = adresse bloquée pour abus -> on N'INSISTE PAS.
 
 ÉCRIT (réponses brutes) :
-    raw/celestrak/gp/<yyyyMMdd>/<groupe>.json
-    raw/celestrak/gp/<yyyyMMdd>/_manifest.json       écrit en DERNIER
+    raw/celestrak/<timestamp_pipeline>/<groupe>.json
+    raw/celestrak/<timestamp_pipeline>/_manifest.json       écrit en DERNIER
 
-GARANTIES : 1 requête par groupe et par jour (idempotent, reprise groupe par groupe) ; pas de
+GARANTIES : 1 requête par groupe et par run ; si le run précédent date de moins de 2 h, rien n'est
+retéléchargé (règle CelesTrak) ; reprise groupe par groupe ; pas de
 nouvel essai sur 403/404 ; contrôles : champs OMM présents, identifiants uniques, type d'orbite
 cohérent (révolutions/jour), fraîcheur des orbites (âge de l'époque).
 
@@ -37,6 +38,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import shutil
 import statistics
 import time
@@ -64,8 +66,18 @@ MAX_MEDIAN_AGE_DAYS = 7          # orbites plus vieilles = prévisions de passag
 PAUSE_BETWEEN_S = 2              # politesse entre deux groupes
 TIMEOUT_S = (10, 60)
 MAX_RETRIES = 3                  # seulement sur réseau / 5xx ; jamais sur 403 / 404
-LAYER, GROUP, ENTITY = "raw", "celestrak", "gp"
+LAYER, API = "raw", "celestrak"
+MIN_INTERVAL_S = 2 * 3600       # règle CelesTrak : pas plus d'un téléchargement par groupe toutes les 2 h
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # =========================================================================== stockage
@@ -112,6 +124,20 @@ class Storage:
     def put_json(self, key: str, obj) -> int:
         return self.put_bytes(key, json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"),
                               "application/json")
+
+    def list_dirs(self, prefix: str) -> list[str]:
+        """Sous-dossiers directs de `prefix` (ici : les timestamps des runs précédents)."""
+        if not self.bucket:
+            d = self.root / prefix
+            return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.exists() else []
+        out = []
+        for page in self.s3.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket, Prefix=prefix + "/", Delimiter="/"):
+            out += [c["Prefix"].rstrip("/").rsplit("/", 1)[-1] for c in page.get("CommonPrefixes", [])]
+        return sorted(out)
+
+    def get_json(self, key: str):
+        return json.loads(self.get_bytes(key))
 
     def delete_prefix(self, prefix: str) -> None:
         if not self.bucket:
@@ -195,25 +221,41 @@ def check(sats: list[dict], name: str, now: datetime) -> dict:
 
 
 # =========================================================================== run
-def run(run_date: date | None = None, groups: list[str] | None = None, force: bool = False) -> str:
+def recent_ingestion(store: Storage, now: datetime, ts: str) -> str | None:
+    """Manifeste d'un run précédent terminé il y a moins de 2 h (règle anti-abus de CelesTrak)."""
+    base = f"{LAYER}/{API}"
+    for d in reversed(store.list_dirs(base)):
+        key = f"{base}/{d}/_manifest.json"
+        if d != ts and TS_RE.match(d) and store.exists(key):
+            done = datetime.fromisoformat(store.get_json(key)["completed_at"])
+            return key if (now - done).total_seconds() < MIN_INTERVAL_S else None
+    return None
+
+
+def run(run_date: date | None = None, groups: list[str] | None = None, force: bool = False,
+        pipeline_ts: str | None = None) -> str:
     """Point d'entrée (CLI et tâche Airflow). Retourne l'emplacement du manifeste."""
     t0 = time.monotonic()
     now = datetime.now(timezone.utc)
-    run_date = run_date or now.date()
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     groups = groups or list(GROUPS)
     store = Storage()
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     log.info("[1/3] %s | %d groupes : %s", run_date, len(groups), ", ".join(groups))
-    if run_date != now.date():
-        log.warning("    CelesTrak ne fournit que les orbites ACTUELLES : la date %s sert seulement de partition",
-                    run_date)
     if force:
         store.delete_prefix(prefix)
     elif store.exists(manifest_key):
         log.info("    déjà ingéré (%s) : rien à faire", store.uri(manifest_key))
         return store.uri(manifest_key)
+    else:
+        recent = recent_ingestion(store, now, ts)
+        if recent:
+            log.info("    orbites déjà téléchargées il y a moins de 2 h (%s) : règle CelesTrak, rien à faire",
+                     store.uri(recent))
+            return store.uri(recent)
 
     log.info("[2/3] téléchargement + contrôles (1 requête par groupe)")
     files, quality, reused, written = [], {}, 0, 0
@@ -240,7 +282,7 @@ def run(run_date: date | None = None, groups: list[str] | None = None, force: bo
 
     log.info("[3/3] écriture du manifeste")
     store.put_json(manifest_key, {
-        "source": "celestrak-gp", "run_date": run_date.isoformat(), "format": "OMM JSON (CCSDS)",
+        "source": "celestrak-gp", "run_date": run_date.isoformat(), "pipeline_ts": ts, "format": "OMM JSON (CCSDS)",
         "endpoint": BASE_URL, "files": files, "groups_reused": reused, "bytes_written": written,
         "quality": quality, "total_satellites": sum(q["satellites"] for q in quality.values()),
         "usage": "Skyfield : EarthSatellite.from_omm(ts, fields) -> passages au-dessus de chaque zone blanche",

@@ -15,11 +15,11 @@ SOURCE (sans clé) — même catalogue, serveurs essayés dans l'ordre :
     Licence CC BY-NC 3.0 IGO — mention obligatoire « Credit: ESA ».
 
 ÉCRIT :
-    raw/vizier/hipparcos_bright_stars/<yyyyMMdd>/stars.json (ou stars.tsv si un miroir ASU a répondu)
-    raw/vizier/hipparcos_bright_stars/<yyyyMMdd>/_manifest.json      écrit en DERNIER
+    raw/vizier/<timestamp_pipeline>/stars.json (ou stars.tsv si un miroir ASU a répondu)
+    raw/vizier/<timestamp_pipeline>/_manifest.json      écrit en DERNIER
 
 DONNÉE DE RÉFÉRENCE : le catalogue ne change pas. Si une ingestion complète avec la même requête
-existe déjà (n'importe quelle date), le run du jour ne refait rien (0 appel) ; --force pour réingérer.
+existe déjà (n'importe quel run précédent), le run ne refait rien (0 appel) ; --force pour réingérer.
 Contrôles : colonnes, 33 repères présents, positions valides, Polaire à δ > 89°, magnitudes cohérentes.
 
 STOCKAGE : S3 si S3_BUCKET est défini (S3_ENDPOINT_URL pour MinIO), sinon ./datalake (ou LOCAL_DATALAKE).
@@ -37,6 +37,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -104,8 +105,17 @@ NAV_STARS = {
 POLARIS = 11767
 TIMEOUT_S = (10, 120)      # 10 s pour se connecter (injoignable -> serveur suivant), 120 s pour répondre
 MAX_RETRIES = 2            # par serveur
-LAYER, GROUP, ENTITY = "raw", "vizier", "hipparcos_bright_stars"
+LAYER, API = "raw", "vizier"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # =========================================================================== stockage
@@ -349,7 +359,7 @@ def query_fingerprint(vmag: float) -> str:
 
 def existing_reference(store: Storage, fp: str) -> str | None:
     """Ingestion complète déjà présente avec la même requête (n'importe quelle date)."""
-    base = f"{LAYER}/{GROUP}/{ENTITY}"
+    base = f"{LAYER}/{API}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if store.exists(key) and store.get_json(key).get("query_fingerprint") == fp:
@@ -357,12 +367,14 @@ def existing_reference(store: Storage, fp: str) -> str | None:
     return None
 
 
-def run(run_date: date | None = None, vmag: float = DEFAULT_VMAG, force: bool = False) -> str:
+def run(run_date: date | None = None, vmag: float = DEFAULT_VMAG, force: bool = False,
+        pipeline_ts: str | None = None) -> str:
     """Point d'entrée (CLI et tâche Airflow). Retourne l'emplacement du manifeste."""
     t0 = time.monotonic()
-    run_date = run_date or datetime.now(timezone.utc).date()
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     fp = query_fingerprint(vmag)
 
@@ -391,7 +403,7 @@ def run(run_date: date | None = None, vmag: float = DEFAULT_VMAG, force: bool = 
     size = store.put_bytes(key, res["raw"], "application/json" if res["fmt"] == "json"
                            else "text/tab-separated-values")
     store.put_json(manifest_key, {
-        "source": "vizier-hipparcos", "run_date": run_date.isoformat(),
+        "source": "vizier-hipparcos", "run_date": run_date.isoformat(), "pipeline_ts": ts,
         "endpoint": res["url"], "format": res["fmt"], "table": TABLE, "query": res["query"],
         "query_fingerprint": fp, "epoch": EPOCH, "columns": res["cols"],
         "nav_stars": {str(h): {"name": n, "constellation": c, "use": u} for h, (n, c, u) in NAV_STARS.items()},

@@ -13,7 +13,7 @@ PRÉCISION — mode hybride (défaut), 2 requêtes par lot :
   jusqu'à ~12 km sur les côtes).
 
 CELLULES — par défaut, calculées à partir des antennes ANFR déjà dans le data lake
-(raw/anfr/antennes_mobiles/<dernière date>/4G.jsonl.gz) : grille de 3 km sur la France, on garde
+(raw/anfr/<dernier timestamp>/4G.jsonl.gz) : grille de 3 km sur la France, on garde
 les cellules à plus de 5 km de toute antenne 4G en service (~2 000 cellules -> ~4 100 appels,
 ~8 min). Pas de fichier figé : les zones blanches suivent l'évolution du réseau.
 Il faut donc lancer anfr_antennes.py AVANT (dans le DAG : ANFR -> Open-Meteo).
@@ -22,11 +22,11 @@ Autres choix : --grid (grille France complète) ou --cells fichier.csv.
 QUOTAS gratuits (non commercial) : 600 appels/min, 5 000/h, 10 000/jour ; 1 point = 1 appel
 (<= 10 variables, <= 14 jours). Le script vise 500/min et 4 500/h et refuse un run > 9 000 appels.
 
-ÉCRIT (convention <layer>/<group>/<dataEntity>/<yyyyMMdd>/<partition>) :
-    raw/openmeteo/forecast/<yyyyMMdd>/batch_<nnn>.json.gz   réponses brutes, par lot de 100 cellules
-    raw/openmeteo/forecast/<yyyyMMdd>/_manifest.json         écrit en DERNIER = ingestion complète
+ÉCRIT (convention de l'équipe raw/<api>/<timestamp_pipeline>/) :
+    raw/openmeteo/<timestamp>/batch_<nnn>.json.gz   réponses brutes, par lot de 100 cellules
+    raw/openmeteo/<timestamp>/_manifest.json         écrit en DERNIER = ingestion complète
 
-GARANTIES : idempotent (même date + mêmes cellules + mêmes réglages = 0 appel), reprise après
+GARANTIES : idempotent (même run + mêmes cellules + mêmes réglages = 0 appel), reprise après
 plantage (les lots déjà écrits sont gardés), date passée -> API d'archive (backfill), contrôles
 qualité par lot (48 h, variables présentes, écart de position) et bilan dans le manifeste.
 
@@ -54,6 +54,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -99,14 +100,23 @@ MAX_SNAP_KM = 50.0                # au-delà : point renvoyé aberrant -> erreur
 DEFAULT_STEP_KM = 12.0            # --grid en hybride : 4 031 points = 8 062 appels < quota
 
 # Zones blanches calculées depuis l'ANFR
-ANFR_PREFIX = "raw/anfr/antennes_mobiles"
+ANFR_PREFIX = "raw/anfr"
 ANFR_FILE = "4G.jsonl.gz"
 ANFR_ACTIVE = {"En service", "Techniquement opérationnel"}
 ZONE_STEP_KM = 3.0                # maille des cellules
 ZONE_MIN_DIST_KM = 5.0            # zone blanche = plus de 5 km de toute antenne 4G en service
 ZONE_MAX_SEARCH_KM = 40.0         # distance max calculée (au-delà : notée 40)
-LAYER, GROUP, ENTITY = "raw", "openmeteo", "forecast"
+LAYER, API = "raw", "openmeteo"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 USER_AGENT = "offgrid-safety-datalake (ISEP student project)"
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 # Contour simplifié France métropolitaine + Corse (lon, lat), ~5 km : évite la mer et l'étranger.
 FRANCE_POLYGONS = [
@@ -265,10 +275,10 @@ class Storage:
 
 
 # =========================================================================== zones blanches (ANFR)
-def latest_anfr_snapshot(store: Storage, run_date: date) -> str:
-    """Dernier dossier ANFR complet (manifeste présent) daté au plus tard du jour du run."""
+def latest_anfr_snapshot(store: Storage, ts: str) -> str:
+    """Dernier dossier ANFR complet (manifeste présent) au plus tard au timestamp du run."""
     for d in reversed(store.list_dirs(ANFR_PREFIX)):
-        if d.isdigit() and d <= f"{run_date:%Y%m%d}" and store.exists(f"{ANFR_PREFIX}/{d}/_manifest.json") \
+        if TS_RE.match(d) and d <= ts and store.exists(f"{ANFR_PREFIX}/{d}/_manifest.json") \
                 and store.exists(f"{ANFR_PREFIX}/{d}/{ANFR_FILE}"):
             return d
     raise FileNotFoundError(
@@ -300,10 +310,10 @@ def load_antennas(store: Storage, snapshot: str) -> list[tuple[float, float]]:
     return list(seen)
 
 
-def zone_cells(store: Storage, run_date: date) -> tuple[list[Cell], dict]:
+def zone_cells(store: Storage, ts: str) -> tuple[list[Cell], dict]:
     """Cellules de ZONE_STEP_KM à plus de ZONE_MIN_DIST_KM de toute antenne 4G en service."""
     t0 = time.monotonic()
-    snapshot = latest_anfr_snapshot(store, run_date)
+    snapshot = latest_anfr_snapshot(store, ts)
     antennas = load_antennas(store, snapshot)
 
     # index spatial : cases de 0,1° -> on ne compare qu'avec les antennes voisines
@@ -516,25 +526,26 @@ def merge_stats(acc: dict, new: dict) -> None:
 
 # =========================================================================== run
 def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bool = False,
-        mode: str = DEFAULT_MODE) -> str:
+        mode: str = DEFAULT_MODE, pipeline_ts: str | None = None) -> str:
     """Point d'entrée (CLI et tâche Airflow). Retourne l'emplacement du manifeste."""
     t0 = time.monotonic()
     today = datetime.now(timezone.utc).date()
-    run_date = run_date or today
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     historical = run_date < today
     sources = SOURCES[mode]
     store = Storage()
     zones = None
     if cells is None:
         log.info("[0/4] zones blanches à partir des antennes ANFR")
-        cells, zones = zone_cells(store, run_date)
+        cells, zones = zone_cells(store, ts)
         origin = f"zones blanches ANFR {zones['anfr_snapshot']}"
     else:
         origin = "cellules fournies"
     url = ARCHIVE_URL if historical else FORECAST_URL
     total_calls = sum(call_weight(len(cells), len(s["vars"]), historical) for s in sources)
 
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     run_fp = fingerprint(cells_fingerprint(cells), mode, CELL_SELECTION, json.dumps(sources), historical)
 
@@ -618,7 +629,7 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
 
     log.info("[4/4] écriture du manifeste")
     store.put_json(manifest_key, {
-        "source": "open-meteo", "run_date": run_date.isoformat(),
+        "source": "open-meteo", "run_date": run_date.isoformat(), "pipeline_ts": ts,
         "api": "archive" if historical else "forecast", "endpoint": url,
         "mode": mode, "sources": sources, "cell_selection": CELL_SELECTION,
         "cells_origin": origin, "zones": zones, "n_cells": len(cells), "run_fingerprint": run_fp,
@@ -663,7 +674,7 @@ def main() -> None:
         probe(a.mode)
         return
     if a.zones_only:
-        cells, _ = zone_cells(Storage(), a.date or datetime.now(timezone.utc).date())
+        cells, _ = zone_cells(Storage(), pipeline_timestamp())
         for c in cells[:5]:
             log.info("    exemple : %s", c)
         return

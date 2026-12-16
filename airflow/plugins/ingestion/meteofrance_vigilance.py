@@ -2,9 +2,9 @@
 Ingestion Vigilance Météo-France (métropole) -> couche raw du data lake.
 
 Écrit :
-    raw/meteofrance/vigilance/<yyyyMMdd>/carte.json      produit "carte" (CDP_CARTE_EXTERNE)
-    raw/meteofrance/vigilance/<yyyyMMdd>/textes.json     produit "textes" (optionnel, souvent absent)
-    raw/meteofrance/vigilance/<yyyyMMdd>/_manifest.json  source, heure du produit, contrôles
+    raw/vigilance/<timestamp_pipeline>/carte.json      produit "carte" (CDP_CARTE_EXTERNE)
+    raw/vigilance/<timestamp_pipeline>/textes.json     produit "textes" (optionnel, souvent absent)
+    raw/vigilance/<timestamp_pipeline>/_manifest.json  source, heure du produit, contrôles
 
 Deux sources, même format JSON :
   1. API temps réel (jour J, nécessite un compte portail-api.meteofrance.fr)
@@ -37,6 +37,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -138,8 +139,17 @@ CARTE_FILE = "CDP_CARTE_EXTERNE.json"
 TEXTES_FILE = "CDP_TEXTES_VIGILANCE.json"
 MIN_DEPARTMENTS = 90           # la carte métropole couvre 96 départements (+ littoraux)
 TIMEOUT_S = 60
-LAYER, GROUP, ENTITY = "raw", "meteofrance", "vigilance"
+LAYER, API = "raw", "vigilance"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
+
+def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
+    """Dossier du run : timestamp de déclenchement fourni par Airflow (ex. 20261216T053000Z), sinon maintenant."""
+    ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not TS_RE.match(ts):
+        raise ValueError(f"pipeline_ts invalide {ts!r} (attendu AAAAMMJJTHHMMSSZ)")
+    return ts
+
 
 
 # --------------------------------------------------------------------------- API temps réel
@@ -241,14 +251,16 @@ def check_carte(carte: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- run
-def run(run_date: date | None = None, source: str = "auto", force: bool = False) -> str:
+def run(run_date: date | None = None, source: str = "auto", force: bool = False,
+        pipeline_ts: str | None = None) -> str:
     today = datetime.now(timezone.utc).date()
-    run_date = run_date or today
+    ts = pipeline_timestamp(pipeline_ts)
+    run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     if run_date < ARCHIVE_START:
         raise ValueError(f"pas de données de Vigilance publiques avant le {ARCHIVE_START}")
 
     store = Storage()
-    prefix = f"{LAYER}/{GROUP}/{ENTITY}/{run_date:%Y%m%d}"
+    prefix = f"{LAYER}/{API}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     if store.exists(manifest_key) and not force:
         log.info("déjà ingéré (%s) : rien à faire", store.uri(manifest_key))
@@ -322,6 +334,7 @@ def run(run_date: date | None = None, source: str = "auto", force: bool = False)
     store.put_json(manifest_key, {
         "source": "meteofrance-vigilance",
         "run_date": run_date.isoformat(),
+        "pipeline_ts": ts,
         "origin": origin,                       # api | archive
         "url": url,
         "archive_hhmmss_utc": hhmmss,
