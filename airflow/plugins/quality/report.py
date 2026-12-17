@@ -288,9 +288,10 @@ def q_ign(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
     ).first()
     return [
         freshness(s, part, run_ts, 1.5, 7),
-        chk(s, L, "cellules", a["n"], ok=lambda x: x >= 150, warn=lambda x: x >= 50, expect=">= 150 (grille 50 km)"),
-        chk(s, L, "pct_altitude_centre_nulle", pct(a["no_z"], a["n"]), ok=lambda x: x < 5, warn=lambda x: x < 20,
-            expect="< 5 %"),
+        chk(s, L, "cellules", a["n"], ok=lambda x: x >= 1_000, warn=lambda x: x >= 100,
+            expect=">= 1 000 (cellules zone blanche, comme Open-Meteo)"),
+        chk(s, L, "pct_cellules_en_mer", pct(a["no_z"], a["n"]), ok=lambda x: x < 35, warn=lambda x: x < 50,
+            expect="< 35 % (pas d'altitude IGN = mer : contour France grossier, exclues par Beacon)"),
         chk(s, L, "altitude_plausible_m", None if a["zmin"] is None else f"{a['zmin']}..{a['zmax']}",
             ok=lambda _: -50 <= a["zmin"] and a["zmax"] <= 4900, expect="entre -50 et 4 900 m"),
         chk(s, L, "pct_hors_france", pct(a["out"], a["n"]), ok=lambda x: x == 0, expect="0 %"),
@@ -309,6 +310,7 @@ def q_beacon(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
         F.sum((~F.col("sat_link")).cast("int")).alias("no_sat"),
         F.sum((F.col("status") == "NO_GO").cast("int")).alias("nogo"),
         F.max("dist_support_km").alias("dmax"),
+        F.countDistinct(F.when(F.col("elevation_m") <= 0, F.col("cell_id"))).alias("sea"),
         F.sum((F.col("polaris_elev_deg") - F.col("lat")).between(-2, 2).cast("int")).alias("polaris_ok"),
     ).first()
     expected = (a["cells"] or 0) * (a["hours"] or 0)
@@ -324,6 +326,8 @@ def q_beacon(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
             expect="< 1 % (heures sans satellite d'urgence visible)"),
         chk(s, L, "pct_no_go", pct(a["nogo"], a["n"]), ok=lambda x: x < 40, warn=lambda x: x < 70,
             expect="< 40 % (au-delà : seuils à revoir ou épisode météo)"),
+        chk(s, L, "cellules_altitude_nulle", a["sea"], ok=lambda x: x <= 5, warn=lambda x: x <= 50,
+            expect="<= 5 (masque terre/mer IGN appliqué ; polders / marais littoraux tolérés)"),
         chk(s, L, "distance_antenne_max_km", a["dmax"], ok=lambda x: x <= 60, warn=lambda x: x <= 120,
             expect="<= 60 km (département = antenne la plus proche)"),
         chk(s, L, "pct_polaris_egale_latitude", pct(a["polaris_ok"], a["n"]), ok=lambda x: x >= 99,
@@ -333,14 +337,29 @@ def q_beacon(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
 
 def q_ign_relief(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
     s, L = "ign_relief", "usage"
-    a = df.agg(F.count("*").alias("n"), F.avg("fill_ratio").alias("fill"),
-               F.sum((F.col("terrain_class") == "unknown").cast("int")).alias("unk")).first()
+    land = df.where(F.col("center_z").isNotNull())          # cellules en mer : pas de relief attendu
+    a = land.agg(F.count("*").alias("n"), F.avg("fill_ratio").alias("fill"),
+                 F.sum((F.col("terrain_class") == "unknown").cast("int")).alias("unk")).first()
     return [
-        chk(s, L, "cellules", a["n"], ok=lambda x: x >= 150, warn=lambda x: x > 0, expect=">= 150"),
+        chk(s, L, "cellules_terre", a["n"], ok=lambda x: x >= 1_000, warn=lambda x: x > 0, expect=">= 1 000 (zones blanches à terre)"),
         chk(s, L, "remplissage_moyen", a["fill"], ok=lambda x: x >= 0.95, warn=lambda x: x >= 0.8,
-            expect=">= 0,95 (points altimétriques valides)"),
+            expect=">= 0,95 (points altimétriques valides, cellules à terre)"),
         chk(s, L, "pct_terrain_inconnu", pct(a["unk"], a["n"]), ok=lambda x: x < 5, warn=lambda x: x < 20,
             expect="< 5 %"),
+    ]
+
+
+def q_arcep_cells(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
+    s, L = "arcep_cells", "usage"
+    a = df.agg(F.count("*").alias("n"), F.countDistinct("cell_id").alias("cells"),
+               F.sum(F.col("zone_blanche_arcep").cast("int")).alias("conf"),
+               F.countDistinct("arcep_partition").alias("parts")).first()
+    return [
+        chk(s, L, "cellules_croisees", a["cells"], ok=lambda x: x >= 1_000, warn=lambda x: x > 0,
+            expect=">= 1 000 (toutes les cellules zone blanche)"),
+        chk(s, L, "doublons_cellule", (a["n"] or 0) - (a["cells"] or 0), ok=lambda x: x == 0, expect="0"),
+        chk(s, L, "pct_confirmees_par_arcep", pct(a["conf"], a["n"]), ok=lambda x: x >= 50, warn=lambda x: x >= 20,
+            expect=">= 50 % (accord ANFR > 5 km / carte ARCEP « aucun opérateur 4G »)"),
     ]
 
 
@@ -355,6 +374,7 @@ SOURCES: list[tuple[str, str, Callable]] = [
     ("ign", "formatted/ign", q_ign),
     ("beacon", "usage/beacon/cells_hourly", q_beacon),
     ("ign_relief", "usage/ign/relief", q_ign_relief),
+    ("arcep_cells", "usage/arcep/cells_coverage", q_arcep_cells),
 ]
 
 
