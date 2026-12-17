@@ -16,6 +16,7 @@ Ordre :
             ──> combine_beacon (openmeteo + anfr + vigilance + celestrak + vizier + jpl) ──> index_beacon
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
+            ──> quality_report (contrôles formatted + usage → data-quality)
 
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
@@ -61,6 +62,7 @@ from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
 from ingestion.open_meteo import run as run_open_meteo
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
+from quality.report import run as run_quality_report
 
 
 def pipeline_timestamp() -> str:
@@ -245,6 +247,11 @@ def offgrid_safety_datalake():
         # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
         return run_index_manifests(ingest_ts=pipeline_timestamp())
 
+    @task(execution_timeout=timedelta(minutes=30))
+    def quality_report(_done: list):
+        # Bonus qualité : règles par source sur formatted + usage → index data-quality (Kibana)
+        return run_quality_report(ingest_ts=pipeline_timestamp())
+
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
     arcep = ingestion_arcep_couverture()
@@ -272,7 +279,7 @@ def offgrid_safety_datalake():
     usage_beacon = combine_beacon(
         [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl]
     )
-    index_beacon(usage_beacon)
+    indexed_beacon = index_beacon(usage_beacon)
     indexed_ign = index_ign_relief(usage_ign)
     indexed_anfr = index_anfr_antennes(fmt_anfr)
     indexed_meteo = index_openmeteo(fmt_meteo)
@@ -282,7 +289,7 @@ def offgrid_safety_datalake():
     indexed_vizier = index_vizier(fmt_vizier)
     indexed_jpl = index_jpl(fmt_jpl)
 
-    index_api_manifests(
+    indexed_manifests = index_api_manifests(
         xfer,
         [
             indexed_ign,
@@ -295,6 +302,7 @@ def offgrid_safety_datalake():
             indexed_jpl,
         ],
     )
+    quality_report([indexed_manifests, indexed_beacon])
 
 
 offgrid_safety_datalake()
