@@ -50,6 +50,79 @@ import requests
 
 log = logging.getLogger("ingest_arcep")
 
+
+# =========================================================================== logs : barre de progression + clé=valeur
+BAR_WIDTH = 20
+
+
+def bar(done: float, total: float, width: int = BAR_WIDTH) -> str:
+    """Barre de progression texte, sans tqdm (lisible dans les logs Airflow) : [██████░░░░]  60.0 %"""
+    frac = 1.0 if not total else min(max(done / total, 0.0), 1.0)
+    full = int(round(frac * width))
+    return f"[{'█' * full}{'░' * (width - full)}] {100 * frac:5.1f} %"
+
+
+def kv(**fields) -> str:
+    """Champs clé=valeur, faciles à filtrer dans les logs (grep source=anfr) ; valeurs avec espaces entre guillemets."""
+    out = []
+    for k, v in fields.items():
+        if v is None or v == "":
+            continue
+        v = f"{v:.2f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
+        out.append(f'{k}="{v}"' if " " in v else f"{k}={v}")
+    return " ".join(out)
+
+
+def fmt_s(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+class _StepBar(logging.Filter):
+    """Ajoute une barre aux lignes d'étape « [2/4] … » et « (3/8) … » : [2/4] [█████░░░░░]  50.0 % …"""
+    RE = re.compile(r"^(\s*)([\[(])(\d+)/(\d+)([\])]) ")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()                       # message déjà formaté (les « %d/%d » sont remplacés)
+        m = self.RE.match(msg)
+        if m and "█" not in msg and "░" not in msg:    # pas de double barre
+            i, n = int(m.group(3)), int(m.group(4))
+            record.msg, record.args = f"{m.group(0)}{bar(i, n, 10)} | " + msg[m.end():], ()
+        return True
+
+
+log.addFilter(_StepBar())
+
+
+class Progress:
+    """Progression sans tqdm, au plus toutes les `every_s` secondes :
+    <libellé> [████████░░░░░░░░░░░░]  40.0 % | source=anfr fait=200000 total=518332 unite=lignes debit=3980/s ecoule=51s reste=1m07s
+    """
+
+    def __init__(self, label: str, total: float, unit: str, every_s: float = 5.0) -> None:
+        self.label, self.total, self.unit, self.every_s = label, max(total, 1), unit, every_s
+        self.t0 = self.last = time.monotonic()
+        self.done = 0.0
+
+    @staticmethod
+    def fmt(seconds: float) -> str:
+        return fmt_s(seconds)
+
+    _fmt = fmt
+
+    def update(self, n: float = 1, extra: str = "", force: bool = False) -> None:
+        self.done += n
+        now = time.monotonic()
+        if not force and now - self.last < self.every_s and self.done < self.total:
+            return
+        self.last = now
+        elapsed = now - self.t0
+        rate = self.done / elapsed if elapsed > 0 else 0.0
+        eta = (self.total - self.done) / rate if rate > 0 else 0.0
+        log.info("%s %s | %s", self.label, bar(self.done, self.total),
+                 kv(source=API, fait=int(self.done), total=int(self.total), unite=self.unit,
+                    debit=f"{rate:.0f}/s", ecoule=fmt_s(elapsed), reste=fmt_s(eta), info=extra))
+
 ENDPOINT = "https://arcep.s3.rbx.io.cloud.ovh.net"
 ROOT_PREFIX = "mobile/couvertures_theoriques/"
 ZONE = "Metropole"
@@ -267,9 +340,10 @@ def download(s: requests.Session, f: dict, tmp: Path, done_before: int, total: i
                         last = now
                         done = done_before + got
                         rate = done / max(now - t0, 1e-6)
-                        log.info("    %s : %d / %d Mo (%.0f %%) | total %.0f %% | %.1f Mo/s | reste ~%s",
-                                 f["name"], got >> 20, f["size"] >> 20, 100 * got / max(f["size"], 1),
-                                 100 * done / max(total, 1), rate / 1e6, _fmt((total - done) / max(rate, 1)))
+                        log.info("    %s %s | %s", f["name"], bar(got, f["size"]),
+                                 kv(source=API, fichier_mo=f"{got >> 20}/{f['size'] >> 20}",
+                                    total_pct=round(100 * done / max(total, 1)), debit=f"{rate / 1e6:.1f}Mo/s",
+                                    reste=fmt_s((total - done) / max(rate, 1))))
             if got != f["size"]:
                 raise IOError(f"taille reçue {got} != annoncée {f['size']}")
             return md5.hexdigest()
@@ -370,6 +444,8 @@ def run(run_date: date | None = None, products: list[str] | None = None, operato
         shutil.rmtree(store.root / ".tmp", ignore_errors=True)
     log.info("terminé en %s | %d fichiers (%d repris) | %.2f Go | %s", _fmt(time.monotonic() - t0),
              len(written), reused, total / 1e9, store.uri(manifest_key))
+    log.info("bilan %s | %s", bar(1, 1), kv(source=API, statut="ok", run=ts, fichiers=len(written), repris=reused, go=round(total / 1e9, 2),
+                                             duree=fmt_s(time.monotonic() - t0), manifeste=store.uri(manifest_key)))
     return store.uri(manifest_key)
 
 

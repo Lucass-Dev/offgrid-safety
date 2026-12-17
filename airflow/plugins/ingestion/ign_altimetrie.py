@@ -33,6 +33,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -42,6 +43,79 @@ from pathlib import Path
 import requests
 
 log = logging.getLogger("ingest_ign")
+
+
+# =========================================================================== logs : barre de progression + clé=valeur
+BAR_WIDTH = 20
+
+
+def bar(done: float, total: float, width: int = BAR_WIDTH) -> str:
+    """Barre de progression texte, sans tqdm (lisible dans les logs Airflow) : [██████░░░░]  60.0 %"""
+    frac = 1.0 if not total else min(max(done / total, 0.0), 1.0)
+    full = int(round(frac * width))
+    return f"[{'█' * full}{'░' * (width - full)}] {100 * frac:5.1f} %"
+
+
+def kv(**fields) -> str:
+    """Champs clé=valeur, faciles à filtrer dans les logs (grep source=anfr) ; valeurs avec espaces entre guillemets."""
+    out = []
+    for k, v in fields.items():
+        if v is None or v == "":
+            continue
+        v = f"{v:.2f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
+        out.append(f'{k}="{v}"' if " " in v else f"{k}={v}")
+    return " ".join(out)
+
+
+def fmt_s(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60}m{s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+class _StepBar(logging.Filter):
+    """Ajoute une barre aux lignes d'étape « [2/4] … » et « (3/8) … » : [2/4] [█████░░░░░]  50.0 % …"""
+    RE = re.compile(r"^(\s*)([\[(])(\d+)/(\d+)([\])]) ")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()                       # message déjà formaté (les « %d/%d » sont remplacés)
+        m = self.RE.match(msg)
+        if m and "█" not in msg and "░" not in msg:    # pas de double barre
+            i, n = int(m.group(3)), int(m.group(4))
+            record.msg, record.args = f"{m.group(0)}{bar(i, n, 10)} | " + msg[m.end():], ()
+        return True
+
+
+log.addFilter(_StepBar())
+
+
+class Progress:
+    """Progression sans tqdm, au plus toutes les `every_s` secondes :
+    <libellé> [████████░░░░░░░░░░░░]  40.0 % | source=anfr fait=200000 total=518332 unite=lignes debit=3980/s ecoule=51s reste=1m07s
+    """
+
+    def __init__(self, label: str, total: float, unit: str, every_s: float = 5.0) -> None:
+        self.label, self.total, self.unit, self.every_s = label, max(total, 1), unit, every_s
+        self.t0 = self.last = time.monotonic()
+        self.done = 0.0
+
+    @staticmethod
+    def fmt(seconds: float) -> str:
+        return fmt_s(seconds)
+
+    _fmt = fmt
+
+    def update(self, n: float = 1, extra: str = "", force: bool = False) -> None:
+        self.done += n
+        now = time.monotonic()
+        if not force and now - self.last < self.every_s and self.done < self.total:
+            return
+        self.last = now
+        elapsed = now - self.t0
+        rate = self.done / elapsed if elapsed > 0 else 0.0
+        eta = (self.total - self.done) / rate if rate > 0 else 0.0
+        log.info("%s %s | %s", self.label, bar(self.done, self.total),
+                 kv(source=API, fait=int(self.done), total=int(self.total), unite=self.unit,
+                    debit=f"{rate:.0f}/s", ecoule=fmt_s(elapsed), reste=fmt_s(eta), info=extra))
 
 API_URL = "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json"
 RESOURCE = "ign_rge_alti_wld"      # RGE ALTI (France), complété au-delà par un MNT mondial
@@ -291,32 +365,6 @@ class PostRefused(Exception):
     pass
 
 
-class Progress:
-    """Progression sans tqdm : pourcentage, débit et temps restant estimé, au plus tous les `every_s`."""
-
-    def __init__(self, label: str, total: float, unit: str, every_s: float = 5.0) -> None:
-        self.label, self.total, self.unit, self.every_s = label, max(total, 1), unit, every_s
-        self.t0 = self.last = time.monotonic()
-        self.done = 0.0
-
-    @staticmethod
-    def _fmt(seconds: float) -> str:
-        seconds = int(seconds)
-        return f"{seconds // 60} min {seconds % 60:02d} s" if seconds >= 60 else f"{seconds} s"
-
-    def update(self, n: float = 1, extra: str = "", force: bool = False) -> None:
-        self.done += n
-        now = time.monotonic()
-        if not force and now - self.last < self.every_s and self.done < self.total:
-            return
-        self.last = now
-        elapsed = now - self.t0
-        rate = self.done / elapsed if elapsed > 0 else 0.0
-        eta = (self.total - self.done) / rate if rate > 0 else 0.0
-        log.info("%s : %s / %s %s (%.0f %%) | %.0f %s/s | écoulé %s | reste ~%s%s",
-                 self.label, f"{self.done:,.0f}".replace(",", " "), f"{self.total:,.0f}".replace(",", " "),
-                 self.unit, 100 * self.done / self.total, rate, self.unit, self._fmt(elapsed), self._fmt(eta),
-                 f" | {extra}" if extra else "")
 
 
 # --------------------------------------------------------------------------- run
@@ -417,6 +465,8 @@ def run(
     log.info("terminé en %.0f s | %d points | hors couverture %.1f %% | altitude %s à %s m | %s",
              time.monotonic() - t0, n_points, 100 * n_nodata / max(1, n_points),
              zmin if zmin != math.inf else "?", zmax if zmax != -math.inf else "?", store.uri(manifest_key))
+    log.info("bilan %s | %s", bar(1, 1), kv(source=API, statut="ok", cellules=len(cells),
+                                             duree=fmt_s(time.monotonic() - t0), manifeste=store.uri(manifest_key)))
     return store.uri(manifest_key)
 
 
