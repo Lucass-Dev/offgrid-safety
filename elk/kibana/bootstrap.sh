@@ -63,6 +63,9 @@ run_retry quality python3 "${DIR}/create_quality_dashboard.py"
 echo "==> Dashboard monitoring du pipeline"
 run_retry monitoring python3 "${DIR}/create_monitoring_dashboard.py"
 
+echo "==> Dashboard satellites temps réel (Kafka)"
+run_retry live python3 "${DIR}/create_live_dashboard.py"
+
 echo "==> Dashboards par API"
 run_retry apis python3 "${DIR}/create_all_api_dashboards.py"
 

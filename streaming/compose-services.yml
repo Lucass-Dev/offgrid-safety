@@ -1,0 +1,63 @@
+  # --- Bonus temps réel : satellites (SGP4, 30 s) → Kafka → Elasticsearch sat-live → Kibana ---
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_RETENTION_HOURS: 6
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  sat-producer:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ./streaming:/app:ro
+    environment:
+      - KAFKA_BOOTSTRAP=kafka:9092
+      - KAFKA_TOPIC=sat-positions
+      - STREAM_PERIOD_S=30
+      - HDFS_NAMENODE_HTTP=http://namenode:9870
+      - HDFS_USER=root
+      - HDFS_BASE=/datalake
+      - PYTHONUNBUFFERED=1
+    command: ["bash", "-c", "pip install -q --no-cache-dir -r requirements.txt && python producer.py"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      namenode:
+        condition: service_started
+    restart: unless-stopped
+
+  sat-consumer:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes:
+      - ./streaming:/app:ro
+    environment:
+      - KAFKA_BOOTSTRAP=kafka:9092
+      - KAFKA_TOPIC=sat-positions
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - SAT_LIVE_INDEX=sat-live
+      - SAT_LIVE_RETENTION_H=6
+      - PYTHONUNBUFFERED=1
+    command: ["bash", "-c", "pip install -q --no-cache-dir -r requirements.txt && python consumer.py"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
