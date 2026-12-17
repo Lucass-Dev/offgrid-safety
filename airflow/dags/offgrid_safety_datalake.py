@@ -17,6 +17,7 @@ Ordre :
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
             ──> quality_report (contrôles formatted + usage → data-quality)
+            ──> pipeline_metrics (tâches, run, HDFS, ES → pipeline-metrics ; tourne même en cas d'échec)
 
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
@@ -62,6 +63,7 @@ from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
 from ingestion.open_meteo import run as run_open_meteo
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
+from monitoring.metrics import run as run_pipeline_metrics
 from quality.report import run as run_quality_report
 
 
@@ -252,6 +254,14 @@ def offgrid_safety_datalake():
         # Bonus qualité : règles par source sur formatted + usage → index data-quality (Kibana)
         return run_quality_report(ingest_ts=pipeline_timestamp())
 
+    @task(trigger_rule="all_done", execution_timeout=timedelta(minutes=15), retries=0)
+    def pipeline_metrics(_quality):
+        # Bonus monitoring : état / durée de chaque tâche, du run, de HDFS et d'ES → pipeline-metrics
+        ctx = get_current_context()
+        return run_pipeline_metrics(
+            ingest_ts=pipeline_timestamp(), run_id=ctx["run_id"], logical_date=ctx["logical_date"]
+        )
+
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
     arcep = ingestion_arcep_couverture()
@@ -302,7 +312,8 @@ def offgrid_safety_datalake():
             indexed_jpl,
         ],
     )
-    quality_report([indexed_manifests, indexed_beacon])
+    quality = quality_report([indexed_manifests, indexed_beacon])
+    pipeline_metrics(quality)
 
 
 offgrid_safety_datalake()
