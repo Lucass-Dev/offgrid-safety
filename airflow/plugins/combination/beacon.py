@@ -296,6 +296,23 @@ def sun_moon_itrs(eph, t):
     return sun, moon, illum
 
 
+MEAN_MOTION_OK = {"LEO": (11.0, 16.5), "GEO": (0.9, 1.1)}   # révolutions / jour
+
+
+def usable_satellite(row: dict) -> bool:
+    """Vrai satellite de communication : ni corps de fusée (R/B) ni débris (DEB), orbite cohérente.
+
+    La requête CelesTrak NAME=INMARSAT ramène aussi « INMARSAT 2-F2 R/B(PAM-D) » (étage de fusée,
+    7,7 rév/j) : sans ce filtre il serait compté comme satellite GEO joignable.
+    """
+    name = str(row.get("object_name") or "").upper()
+    if " R/B" in name or " DEB" in name or "(DEB" in name:
+        return False
+    lo, hi = MEAN_MOTION_OK.get(row.get("orbit"), (0.0, 99.0))
+    mm = row.get("mean_motion")
+    return mm is not None and lo <= float(mm) <= hi
+
+
 def _satrec(row: dict):
     from sgp4.api import WGS72, Satrec
 
@@ -571,7 +588,11 @@ def run(
         meteo = read_formatted(spark, root, "openmeteo", ingest_ts)
         anfr = read_formatted(spark, root, "anfr", ingest_ts)
         vig = read_formatted(spark, root, "vigilance", ingest_ts)
-        sats = [r.asDict() for r in read_formatted(spark, root, "celestrak", ingest_ts).collect()]
+        all_sats = [r.asDict() for r in read_formatted(spark, root, "celestrak", ingest_ts).collect()]
+        sats = [r for r in all_sats if usable_satellite(r)]
+        if len(sats) < len(all_sats):
+            log.info("satellites exclus (débris / orbite incohérente) : %s",
+                     ", ".join(str(r.get("object_name")) for r in all_sats if not usable_satellite(r)))
         vz = read_formatted(spark, root, "vizier", ingest_ts)
         # 33 repères de navigation (liste de l'ingestion VizieR) ; repli : étoiles V < 2
         stars_df = vz.where(F.col("hip").isin(list(NAV_STARS)))
