@@ -13,7 +13,8 @@ Ordre :
         toutes les ingestions ──> transfer_to_hdfs
             ──> format_* (8 APIs, en parallèle)
             ──> combine_ign_relief ──> index_ign_relief
-            ──> combine_beacon (openmeteo + anfr + vigilance + celestrak + vizier + jpl) ──> index_beacon
+            ──> combine_arcep_cells (zones blanches × couverture ARCEP)
+            ──> combine_beacon (openmeteo + anfr + vigilance + celestrak + vizier + jpl + ign + arcep) ──> index_beacon
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
             ──> quality_report (contrôles formatted + usage → data-quality)
@@ -34,6 +35,7 @@ from datetime import UTC, datetime, timedelta
 from airflow.sdk import dag, get_current_context, task
 from airflow.timetables.trigger import DeltaTriggerTimetable
 
+from combination.arcep_cells import run as run_combine_arcep_cells
 from combination.beacon import run as run_combine_beacon
 from combination.ign_relief import run as run_combine_ign_relief
 from formatting.anfr_antennes import run as run_format_anfr
@@ -203,6 +205,11 @@ def offgrid_safety_datalake():
         # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
         return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
 
+    @task(execution_timeout=timedelta(minutes=45))
+    def combine_arcep_cells(_fmt: list):
+        # Croisement zones blanches (ANFR > 5 km) × couverture 4G officielle ARCEP des 4 opérateurs
+        return run_combine_arcep_cells(ingest_ts=pipeline_timestamp())
+
     @task(execution_timeout=timedelta(minutes=30))
     def combine_beacon(_fmt: list):
         # Usage Beacon : 1 ligne / cellule zone blanche / heure → GO / PRUDENCE / NO_GO
@@ -289,8 +296,9 @@ def offgrid_safety_datalake():
     fmt_jpl = format_jpl_delta(xfer)
 
     usage_ign = combine_ign_relief(fmt_ign)
+    usage_arcep = combine_arcep_cells([fmt_meteo, fmt_arcep])
     usage_beacon = combine_beacon(
-        [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl]
+        [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl, fmt_ign, usage_arcep]
     )
     indexed_beacon = index_beacon(usage_beacon)
     indexed_ign = index_ign_relief(usage_ign)

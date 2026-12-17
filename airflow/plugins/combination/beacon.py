@@ -509,6 +509,7 @@ def combine(
     horizon_h: int = HORIZON_H,
     sun_moon=sun_moon_itrs,
     ign: DataFrame | None = None,
+    arcep: DataFrame | None = None,
 ) -> tuple[DataFrame, dict]:
     start = datetime.strptime(run_ts, "%Y%m%dT%H%M%SZ").replace(
         minute=0, second=0, tzinfo=timezone.utc
@@ -550,8 +551,12 @@ def combine(
     sky = sky_summary(look_angles(ch, bodies))
     step(6, "élévations topocentriques", lignes=f"{ch.count() * (len(rows) // max(len(hours), 1))}")
 
+    if arcep is None:
+        arcep = spark.createDataFrame([], "cell_id string, operateurs_4g array<string>, "
+                                          "n_operateurs_4g int, zone_blanche_arcep boolean")
     out = decide(
         ch.join(sky, ["cell_id", "ts_epoch"], "left").join(F.broadcast(illum), "ts_epoch", "left")
+        .join(F.broadcast(arcep), "cell_id", "left")
     )
     out = out.select(
         "cell_id", "lat", "lon", "elevation_m", "department", "dist_support_km",
@@ -568,6 +573,9 @@ def combine(
         F.round("polaris_elev_deg", 1).alias("polaris_elev_deg"),
         F.round("polaris_az_deg", 1).alias("polaris_az_deg"),
         "stars_visible_n", "stars_reperes", "sky_navigation_ok",
+        F.col("operateurs_4g").alias("arcep_operateurs_4g"),
+        F.col("n_operateurs_4g").alias("arcep_n_operateurs_4g"),
+        F.col("zone_blanche_arcep").alias("zone_blanche_arcep"),
         F.lit(run_ts).alias("ingest_ts"),
         F.lit(datetime.now(timezone.utc).isoformat(timespec="seconds")).alias("combined_at"),
     )
@@ -579,6 +587,7 @@ def write_delta(df: DataFrame, dest: str, ingest_ts: str) -> None:
         df.write.format("delta")
         .mode("overwrite")
         .option("replaceWhere", f"ingest_ts = '{ingest_ts}'")
+        .option("mergeSchema", "true")      # nouvelles colonnes (ARCEP…) ajoutées sans casser la table
         .partitionBy("ingest_ts")
         .save(dest)
     )
@@ -599,6 +608,13 @@ def run(
     spark = spark or build_spark(app_name="combine-beacon")
     try:
         meteo = read_formatted(spark, root, "openmeteo", ingest_ts)
+        try:
+            arcep = latest(spark.read.format("delta").load(f"{root}/{LAYER_USAGE}/arcep/cells_coverage"),
+                           ingest_ts, "arcep_cells").select("cell_id", "operateurs_4g", "n_operateurs_4g",
+                                                            "zone_blanche_arcep")
+        except Exception as exc:  # croisement ARCEP absent : colonnes vides
+            log.warning("couverture ARCEP indisponible : %s", exc)
+            arcep = None
         try:
             ign = read_formatted(spark, root, "ign", ingest_ts).select("cell_id", "center_z")
         except Exception as exc:  # IGN absent : on garde toutes les cellules (comportement précédent)
@@ -636,7 +652,7 @@ def run(
         eph = load_file(bsp)
         step(2, "éphéméride", fichier=bsp)
 
-        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts, ign=ign)
+        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts, ign=ign, arcep=arcep)
         out = out.cache()
         n = out.count()
         if n == 0:

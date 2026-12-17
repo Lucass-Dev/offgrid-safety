@@ -55,6 +55,7 @@ PROPS = {
     "polaris_elev_deg": DBL, "polaris_az_deg": DBL,
     "stars_visible_n": INT, "stars_reperes": {"type": "text", "fields": {"kw": {"type": "keyword", "ignore_above": 256}}},
     "sky_navigation_ok": BOOL,
+    "arcep_operateurs_4g": KW, "arcep_n_operateurs_4g": INT, "zone_blanche_arcep": BOOL,
     "combined_at": DATE, "indexed_at": DATE,
 }
 STATUS_RANK = {"GO": 0, "PRUDENCE": 1, "NO_GO": 2}   # tri / couleur sur la carte
@@ -94,6 +95,7 @@ def to_doc(r: dict, indexed_at: str) -> tuple[str, dict]:
             "@timestamp": ts_iso,
             "status_rank": STATUS_RANK.get(r.get("status"), None),
             "reasons": list(r.get("reasons") or []),
+            "arcep_operateurs_4g": list(r.get("arcep_operateurs_4g") or []),
             "indexed_at": indexed_at,
         }
     )

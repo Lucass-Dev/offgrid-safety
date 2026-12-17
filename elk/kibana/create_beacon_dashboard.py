@@ -298,6 +298,18 @@ def main() -> None:
         query="sky_navigation_ok : true",
     )
 
+    # --- croisement ARCEP (carte officielle des opérateurs)
+    upsert_vis("beacon-metric-arcep", "Zones blanches confirmées par l'ARCEP", "metric",
+               [metric("1", "cardinality", "cell_id", "cellules sans aucun opérateur 4G déclaré")],
+               query="zone_blanche_arcep : true")
+    upsert_vis("beacon-metric-arcep-no", "Zones blanches contredites par l'ARCEP", "metric",
+               [metric("1", "cardinality", "cell_id", "cellules où ≥ 1 opérateur déclare la 4G")],
+               query="zone_blanche_arcep : false")
+    t = terms("2", "arcep_operateurs_4g", 5, "segment", order_by="3", label="Opérateur ARCEP")
+    t["params"].update({"missingBucket": True, "missingBucketLabel": "aucun (zone blanche confirmée)"})
+    upsert_vis("beacon-pie-arcep", "Opérateurs déclarant la 4G sur nos zones blanches (ARCEP)", "pie",
+               [metric("3", "cardinality", "cell_id", "Cellules"), t])
+
     grid = [
         ("beacon-metric-cells", 0, 0, 12, 6),
         ("beacon-metric-go", 12, 0, 12, 6),
@@ -311,6 +323,9 @@ def main() -> None:
         ("beacon-pie-vigilance", 0, 44, 16, 13),
         ("beacon-table-dept", 16, 44, 32, 13),
         ("beacon-table-stars", 0, 57, 48, 12),
+        ("beacon-metric-arcep", 0, 69, 12, 12),
+        ("beacon-metric-arcep-no", 12, 69, 12, 12),
+        ("beacon-pie-arcep", 24, 69, 24, 12),
     ]
     panels, refs = [], []
     for n, (vid, x, y, w, h) in enumerate(grid, start=1):

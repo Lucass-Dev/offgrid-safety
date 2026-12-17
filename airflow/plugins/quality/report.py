@@ -349,6 +349,20 @@ def q_ign_relief(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
     ]
 
 
+def q_arcep_cells(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
+    s, L = "arcep_cells", "usage"
+    a = df.agg(F.count("*").alias("n"), F.countDistinct("cell_id").alias("cells"),
+               F.sum(F.col("zone_blanche_arcep").cast("int")).alias("conf"),
+               F.countDistinct("arcep_partition").alias("parts")).first()
+    return [
+        chk(s, L, "cellules_croisees", a["cells"], ok=lambda x: x >= 1_000, warn=lambda x: x > 0,
+            expect=">= 1 000 (toutes les cellules zone blanche)"),
+        chk(s, L, "doublons_cellule", (a["n"] or 0) - (a["cells"] or 0), ok=lambda x: x == 0, expect="0"),
+        chk(s, L, "pct_confirmees_par_arcep", pct(a["conf"], a["n"]), ok=lambda x: x >= 50, warn=lambda x: x >= 20,
+            expect=">= 50 % (accord ANFR > 5 km / carte ARCEP « aucun opérateur 4G »)"),
+    ]
+
+
 SOURCES: list[tuple[str, str, Callable]] = [
     ("anfr", "formatted/anfr", q_anfr),
     ("openmeteo", "formatted/openmeteo", q_openmeteo),
@@ -360,6 +374,7 @@ SOURCES: list[tuple[str, str, Callable]] = [
     ("ign", "formatted/ign", q_ign),
     ("beacon", "usage/beacon/cells_hourly", q_beacon),
     ("ign_relief", "usage/ign/relief", q_ign_relief),
+    ("arcep_cells", "usage/arcep/cells_coverage", q_arcep_cells),
 ]
 
 
