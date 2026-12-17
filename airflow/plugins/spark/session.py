@@ -8,6 +8,7 @@ Variables d'environnement :
     SPARK_MASTER          défaut local[*]
     SPARK_DRIVER_MEMORY   défaut 2g
     HDFS_DEFAULT_FS       défaut hdfs://namenode:8020
+    HDFS_REPLICATION      défaut 2 (= nombre de datanodes)
     DELTA_JARS            chemins jars séparés par des virgules
 """
 from __future__ import annotations
@@ -53,6 +54,9 @@ def build_spark(app_name: str = "offgrid-safety") -> SparkSession:
         .config("spark.hadoop.fs.defaultFS", default_fs)
         .config("spark.hadoop.dfs.client.use.datanode.hostname", "true")
         .config("spark.hadoop.dfs.permissions.enabled", "false")
+        # 2 datanodes : sans ça le client Spark écrit avec dfs.replication=3 (défaut Hadoop)
+        # → blocs « sous-répliqués » permanents (détecté par le monitoring pipeline-metrics)
+        .config("spark.hadoop.dfs.replication", os.getenv("HDFS_REPLICATION", "2"))
         .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
