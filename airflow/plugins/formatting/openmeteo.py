@@ -51,7 +51,7 @@ def _hourly_col(
     if has_p:
         return F.col(f"c.responses.`{primary}`.hourly.`{field}`")
     if has_c:
-        return F.col("c.responses.complement.hourly.`{field}`")
+        return F.col(f"c.responses.complement.hourly.`{field}`")
     return F.lit(None)
 
 
