@@ -18,12 +18,17 @@ services:
       # Spark local + Delta (dans le même conteneur)
       - JAVA_HOME=/usr/lib/jvm/java-21
       - HDFS_DEFAULT_FS=hdfs://namenode:8020
-      - SPARK_MASTER=local[*]
-      - SPARK_DRIVER_MEMORY=2g
+      # Mémoire limitée : plusieurs Spark locaux en parallèle tuent la JVM (exit/OOM)
+      - SPARK_MASTER=local[2]
+      - SPARK_DRIVER_MEMORY=1g
       - DELTA_JARS=/opt/delta-jars/delta-spark_2.12-3.2.1.jar,/opt/delta-jars/delta-storage-3.2.1.jar
       # Exposition usage → Elasticsearch / Kibana
       - ELASTICSEARCH_URL=http://elasticsearch:9200
       - KIBANA_URL=http://kibana:5601
+    volumes:
+      # Hot-reload code sans rebuild (DAG + plugins)
+      - ./airflow/dags:/opt/airflow/dags
+      - ./airflow/plugins:/opt/airflow/plugins
     depends_on:
       namenode:
         condition: service_started
@@ -80,7 +85,8 @@ services:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - xpack.security.http.ssl.enabled=false
-      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      # 512m : cohabite avec Spark local dans Airflow (~8 Go machine)
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
     ports:
       - "9200:9200"
     volumes:

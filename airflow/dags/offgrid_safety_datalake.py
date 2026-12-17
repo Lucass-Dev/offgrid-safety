@@ -11,15 +11,14 @@ Ordre :
         ANFR ──> Open-Meteo (zones blanches calculées depuis l'ANFR du run)
     Fan-in :
         toutes les ingestions ──> transfer_to_hdfs
-            ──> format_ign / format_anfr
+            ──> format_* (8 APIs, en parallèle)
             ──> combine_ign_relief ──> index_ign_relief
-            ──> index_anfr (formatted)
+            ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
-            ──> list_latest_raw
 
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
-toutes les 2 h (règle du site).
+toutes les 2 h (règle du site). Les format_* résolvent alors la dernière partition raw disponible.
 
 Stockage : chaque ingestion écrit dans LOCAL_DATALAKE, puis transfer_hdfs pousse vers HDFS.
 Les scripts peuvent aussi écrire sur S3 si S3_BUCKET est défini : local_datalake() le retire donc
@@ -34,16 +33,27 @@ from airflow.timetables.trigger import DeltaTriggerTimetable
 
 from combination.ign_relief import run as run_combine_ign_relief
 from formatting.anfr_antennes import run as run_format_anfr
+from formatting.arcep import run as run_format_arcep
+from formatting.celestrak import run as run_format_celestrak
 from formatting.ign_altimetrie import run as run_format_ign
+from formatting.jpl import run as run_format_jpl
+from formatting.openmeteo import run as run_format_openmeteo
+from formatting.vigilance import run as run_format_vigilance
+from formatting.vizier import run as run_format_vizier
 from indexing.anfr_antennes import run as run_index_anfr
+from indexing.arcep import run as run_index_arcep
+from indexing.celestrak import run as run_index_celestrak
 from indexing.ign_relief import run as run_index_ign_relief
+from indexing.jpl import run as run_index_jpl
 from indexing.manifests import run as run_index_manifests
+from indexing.openmeteo import run as run_index_openmeteo
+from indexing.vigilance import run as run_index_vigilance
+from indexing.vizier import run as run_index_vizier
 from ingestion.anfr_antennes import run as run_anfr_antennes
 from ingestion.arcep_couverture import run as run_arcep_couverture
 from ingestion.celestrak_gp import run as run_celestrak_gp
 from ingestion.ign_altimetrie import grid_cells, run as run_ign_altimetrie
 from ingestion.jpl_de421 import run as run_jpl_de421
-from ingestion.list_latest_raw import run as run_list_latest_raw
 from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
 from ingestion.open_meteo import run as run_open_meteo
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
@@ -77,6 +87,8 @@ def local_datalake():
     start_date=datetime(2026, 1, 1, tzinfo=UTC),
     catchup=False,
     max_active_runs=1,
+    # Evite 8 SparkSession local[*] simultanés → OOM JVM / ES kill (exit 137)
+    max_active_tasks=2,
     is_paused_upon_creation=env_flag("DAG_PAUSED_UPON_CREATION", "false"),
     default_args={"retries": 2, "retry_delay": timedelta(minutes=10)},
     tags=["beacon", "ingestion"],
@@ -141,6 +153,7 @@ def offgrid_safety_datalake():
         # Fan-in : attend la liste des ingestions (parallèles), puis pousse vers HDFS
         return run_transfer_hdfs()
 
+    # --- Formatage raw → Delta (parallèle après HDFS) ---
     @task
     def format_ign_delta(_transfer):
         return run_format_ign(ingest_ts=pipeline_timestamp())
@@ -148,6 +161,32 @@ def offgrid_safety_datalake():
     @task
     def format_anfr_delta(_transfer):
         return run_format_anfr(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_openmeteo_delta(_transfer):
+        return run_format_openmeteo(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_vigilance_delta(_transfer):
+        return run_format_vigilance(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_arcep_delta(_transfer):
+        # Inventaire des .gpkg.7z (binaire restant en raw)
+        return run_format_arcep(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_celestrak_delta(_transfer):
+        return run_format_celestrak(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_vizier_delta(_transfer):
+        return run_format_vizier(ingest_ts=pipeline_timestamp())
+
+    @task
+    def format_jpl_delta(_transfer):
+        # Métadonnées SPK (le .bsp reste binaire en raw)
+        return run_format_jpl(ingest_ts=pipeline_timestamp())
 
     @task
     def combine_ign_relief(_fmt_ign):
@@ -165,14 +204,33 @@ def offgrid_safety_datalake():
         return run_index_anfr(ingest_ts=pipeline_timestamp())
 
     @task
-    def index_api_manifests(_xfer):
-        # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
-        return run_index_manifests(ingest_ts=pipeline_timestamp())
+    def index_openmeteo(_fmt):
+        return run_index_openmeteo(ingest_ts=pipeline_timestamp())
 
     @task
-    def list_latest_raw(_fmt_anfr, _indexed_ign, _indexed_anfr, _indexed_runs):
-        # Vérifie / affiche les derniers fichiers raw/* présents sur HDFS
-        return run_list_latest_raw()
+    def index_vigilance(_fmt):
+        return run_index_vigilance(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_arcep(_fmt):
+        return run_index_arcep(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_celestrak(_fmt):
+        return run_index_celestrak(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_vizier(_fmt):
+        return run_index_vizier(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_jpl(_fmt):
+        return run_index_jpl(ingest_ts=pipeline_timestamp())
+
+    @task
+    def index_api_manifests(_xfer, _indexed: list):
+        # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
+        return run_index_manifests(ingest_ts=pipeline_timestamp())
 
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
@@ -187,13 +245,39 @@ def offgrid_safety_datalake():
     xfer = transfer_to_hdfs(
         [anfr, meteo, arcep, ign, vigilance, vizier, jpl, celestrak]
     )
+
     fmt_ign = format_ign_delta(xfer)
     fmt_anfr = format_anfr_delta(xfer)
+    fmt_meteo = format_openmeteo_delta(xfer)
+    fmt_vigilance = format_vigilance_delta(xfer)
+    fmt_arcep = format_arcep_delta(xfer)
+    fmt_celestrak = format_celestrak_delta(xfer)
+    fmt_vizier = format_vizier_delta(xfer)
+    fmt_jpl = format_jpl_delta(xfer)
+
     usage_ign = combine_ign_relief(fmt_ign)
     indexed_ign = index_ign_relief(usage_ign)
     indexed_anfr = index_anfr_antennes(fmt_anfr)
-    indexed_runs = index_api_manifests(xfer)
-    list_latest_raw(fmt_anfr, indexed_ign, indexed_anfr, indexed_runs)
+    indexed_meteo = index_openmeteo(fmt_meteo)
+    indexed_vigilance = index_vigilance(fmt_vigilance)
+    indexed_arcep = index_arcep(fmt_arcep)
+    indexed_celestrak = index_celestrak(fmt_celestrak)
+    indexed_vizier = index_vizier(fmt_vizier)
+    indexed_jpl = index_jpl(fmt_jpl)
+
+    index_api_manifests(
+        xfer,
+        [
+            indexed_ign,
+            indexed_anfr,
+            indexed_meteo,
+            indexed_vigilance,
+            indexed_arcep,
+            indexed_celestrak,
+            indexed_vizier,
+            indexed_jpl,
+        ],
+    )
 
 
 offgrid_safety_datalake()

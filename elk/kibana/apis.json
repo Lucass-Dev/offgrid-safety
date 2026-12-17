@@ -42,7 +42,7 @@
       "panels": [
         "KPI : cellules / lots ingérés",
         "Timeline : runs",
-        "À enrichir après formatage (temp, vent, precip)"
+        "Détail api-openmeteo : temp/vent/precip moyens par cellule"
       ]
     },
     {
@@ -54,7 +54,7 @@
       "panels": [
         "KPI : dernier run",
         "Timeline : runs",
-        "À enrichir : niveaux par département"
+        "Détail api-vigilance : couleur par département / échéance"
       ]
     },
     {

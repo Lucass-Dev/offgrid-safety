@@ -136,7 +136,10 @@ def run(
         }
     finally:
         if own_spark:
-            spark.stop()
+            try:
+                spark.stop()
+            except Exception as exc:
+                log.warning("spark.stop() ignoré : %s", exc)
 
 
 def main() -> None:
