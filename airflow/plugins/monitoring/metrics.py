@@ -144,8 +144,10 @@ def run_doc(run: dict, tasks: list[dict], now: datetime) -> dict:
     return {
         "kind": "run", "name": "dag_run", "state": run.get("state"),
         "run_type": run.get("run_type"),
-        "duration_s": round(((end or now) - start).total_seconds(), 1) if start else None,
-        "tasks_wall_s": round(wall, 1) if wall is not None else None,
+        # durée réelle = 1re tâche démarrée → dernière tâche terminée (le start_date du run
+        # est remis à zéro quand on « clear » des tâches, il sous-estime alors la durée)
+        "duration_s": round(wall, 1) if wall is not None else None,
+        "dagrun_api_duration_s": round(((end or now) - start).total_seconds(), 1) if start else None,
         "tasks_total": len(tasks), "tasks_success": by_state.get("success", 0),
         "tasks_failed": failed, "tasks_retry": sum(1 for t in tasks if (t["try_number"] or 1) > 1),
         "tasks_skipped": by_state.get("skipped", 0),
