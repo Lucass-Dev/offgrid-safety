@@ -108,6 +108,8 @@ class AirflowAPI:
 def task_docs(run: dict, tis: list[dict], now: datetime) -> list[dict]:
     docs = []
     for ti in tis:
+        if ti["task_id"].startswith("pipeline_"):   # cette tâche-ci, encore en cours : pas mesurable
+            continue
         start, end, queued = _dt(ti.get("start_date")), _dt(ti.get("end_date")), _dt(ti.get("queued_when"))
         dur = ti.get("duration")
         if dur is None and start and end:          # tâche en cours (dont celle-ci) : pas de durée
