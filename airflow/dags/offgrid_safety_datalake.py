@@ -13,6 +13,7 @@ Ordre :
         toutes les ingestions ──> transfer_to_hdfs
             ──> format_* (8 APIs, en parallèle)
             ──> combine_ign_relief ──> index_ign_relief
+            ──> combine_beacon (openmeteo + anfr + vigilance + celestrak + vizier + jpl)
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
 
@@ -31,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 from airflow.sdk import dag, get_current_context, task
 from airflow.timetables.trigger import DeltaTriggerTimetable
 
+from combination.beacon import run as run_combine_beacon
 from combination.ign_relief import run as run_combine_ign_relief
 from formatting.anfr_antennes import run as run_format_anfr
 from formatting.arcep import run as run_format_arcep
@@ -193,6 +195,11 @@ def offgrid_safety_datalake():
         # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
         return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
 
+    @task(execution_timeout=timedelta(minutes=30))
+    def combine_beacon(_fmt: list):
+        # Usage Beacon : 1 ligne / cellule zone blanche / heure → GO / PRUDENCE / NO_GO
+        return run_combine_beacon(ingest_ts=pipeline_timestamp())
+
     @task
     def index_ign_relief(_usage_ign):
         # Exposition métier : usage → Elasticsearch → Kibana
@@ -256,6 +263,9 @@ def offgrid_safety_datalake():
     fmt_jpl = format_jpl_delta(xfer)
 
     usage_ign = combine_ign_relief(fmt_ign)
+    usage_beacon = combine_beacon(  # noqa: F841 (indexation beacon-cells : étape suivante)
+        [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl]
+    )
     indexed_ign = index_ign_relief(usage_ign)
     indexed_anfr = index_anfr_antennes(fmt_anfr)
     indexed_meteo = index_openmeteo(fmt_meteo)
