@@ -508,10 +508,23 @@ def combine(
     run_ts: str,
     horizon_h: int = HORIZON_H,
     sun_moon=sun_moon_itrs,
+    ign: DataFrame | None = None,
 ) -> tuple[DataFrame, dict]:
     start = datetime.strptime(run_ts, "%Y%m%dT%H%M%SZ").replace(
         minute=0, second=0, tzinfo=timezone.utc
     )
+    sea = 0
+    if ign is not None and ign.limit(1).count() > 0:
+        # Masque terre/mer : le contour France de la grille est grossier, ~25 % des cellules
+        # « zone blanche » côtières sont EN MER (altitude Open-Meteo 0 m). L'IGN (RGE ALTI) n'a
+        # pas de donnée en mer → on ne garde que les cellules avec une altitude IGN, et on
+        # utilise cette altitude (précision métrique) plutôt que celle d'Open-Meteo (~90 m).
+        n_all = meteo.select("cell_id").distinct().count()
+        land = ign.where(F.col("center_z").isNotNull()).select("cell_id", F.col("center_z").alias("_z_ign"))
+        meteo = (meteo.join(land, "cell_id")
+                 .withColumn("elevation", F.coalesce("_z_ign", "elevation")).drop("_z_ign"))
+        sea = n_all - meteo.select("cell_id").distinct().count()
+        log.info("masque terre/mer IGN : %d cellules en mer exclues sur %d", sea, n_all)
     ch = cell_hours(meteo, start, horizon_h).cache()
     hours_e = sorted(r[0] for r in ch.select("ts_epoch").distinct().collect())
     if not hours_e:
@@ -558,7 +571,7 @@ def combine(
         F.lit(run_ts).alias("ingest_ts"),
         F.lit(datetime.now(timezone.utc).isoformat(timespec="seconds")).alias("combined_at"),
     )
-    return out, {"hours": len(hours), "satellites": len(sats) - bad, "stars": len(stars)}
+    return out, {"hours": len(hours), "satellites": len(sats) - bad, "stars": len(stars), "sea_cells": sea}
 
 
 def write_delta(df: DataFrame, dest: str, ingest_ts: str) -> None:
@@ -586,6 +599,11 @@ def run(
     spark = spark or build_spark(app_name="combine-beacon")
     try:
         meteo = read_formatted(spark, root, "openmeteo", ingest_ts)
+        try:
+            ign = read_formatted(spark, root, "ign", ingest_ts).select("cell_id", "center_z")
+        except Exception as exc:  # IGN absent : on garde toutes les cellules (comportement précédent)
+            log.warning("IGN indisponible, pas de masque terre/mer : %s", exc)
+            ign = None
         anfr = read_formatted(spark, root, "anfr", ingest_ts)
         vig = read_formatted(spark, root, "vigilance", ingest_ts)
         all_sats = [r.asDict() for r in read_formatted(spark, root, "celestrak", ingest_ts).collect()]
@@ -618,7 +636,7 @@ def run(
         eph = load_file(bsp)
         step(2, "éphéméride", fichier=bsp)
 
-        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts)
+        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts, ign=ign)
         out = out.cache()
         n = out.count()
         if n == 0:
@@ -638,7 +656,7 @@ def run(
             "bilan %s | %s",
             bar(1, 1),
             kv(source=API, statut="ok", run=ingest_ts, lignes=n, cellules=q["cells"],
-               heures=info["hours"], go=counts.get("GO", 0), prudence=counts.get("PRUDENCE", 0),
+               heures=info["hours"], en_mer_exclues=info["sea_cells"], go=counts.get("GO", 0), prudence=counts.get("PRUDENCE", 0),
                no_go=counts.get("NO_GO", 0), sans_dept=q["no_dept"], sans_vigilance=q["no_vig"],
                sans_satellite=q["no_sat"], leo_moy=f"{(q['leo_avg'] or 0):.1f}",
                duree=f"{time.time() - t_start:.0f}s"),
@@ -649,6 +667,7 @@ def run(
             "rows_usage": n,
             "cells": q["cells"],
             "hours": info["hours"],
+            "sea_cells_excluded": info["sea_cells"],
             "status_counts": counts,
             "rows_without_department": q["no_dept"],
             "rows_without_satellite": q["no_sat"],

@@ -6,9 +6,9 @@ identique pour toutes les tâches d'un même run.
 
 Ordre :
     En parallèle dès le départ :
-        ANFR, ARCEP, IGN, Vigilance, VizieR, JPL, CelesTrak
+        ANFR, ARCEP, Vigilance, VizieR, JPL, CelesTrak
     Puis :
-        ANFR ──> Open-Meteo (zones blanches calculées depuis l'ANFR du run)
+        ANFR ──> Open-Meteo et IGN (zones blanches calculées depuis l'ANFR du run)
     Fan-in :
         toutes les ingestions ──> transfer_to_hdfs
             ──> format_* (8 APIs, en parallèle)
@@ -57,10 +57,10 @@ from indexing.vizier import run as run_index_vizier
 from ingestion.anfr_antennes import run as run_anfr_antennes
 from ingestion.arcep_couverture import run as run_arcep_couverture
 from ingestion.celestrak_gp import run as run_celestrak_gp
-from ingestion.ign_altimetrie import grid_cells, run as run_ign_altimetrie
+from ingestion.ign_altimetrie import Cell as IGNCell, run as run_ign_altimetrie
 from ingestion.jpl_de421 import run as run_jpl_de421
 from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
-from ingestion.open_meteo import run as run_open_meteo
+from ingestion.open_meteo import Storage as LakeStorage, run as run_open_meteo, zone_cells
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
 from monitoring.metrics import run as run_pipeline_metrics
@@ -116,11 +116,14 @@ def offgrid_safety_datalake():
             return run_arcep_couverture(pipeline_ts=pipeline_timestamp())
 
     # ------------------------------------------------------------------ terrain et météo
-    @task(execution_timeout=timedelta(minutes=30))
-    def ingestion_ign_altimetrie():
-        # 50 km ≈ 230 cellules : assez pour un test sans saturer l'API IGN
+    @task(execution_timeout=timedelta(minutes=45))
+    def ingestion_ign_altimetrie(_anfr):
+        # Relief sur les MÊMES cellules zone blanche qu'Open-Meteo (cell_id identiques → jointure Beacon)
+        # ~1 800 cellules x 324 points, 15 cellules / requête (5 000 points max), 5 req/s → quelques minutes
         with local_datalake():
-            return run_ign_altimetrie(cells=grid_cells(50), pipeline_ts=pipeline_timestamp())
+            ts = pipeline_timestamp()
+            cells, _ = zone_cells(LakeStorage(), ts)
+            return run_ign_altimetrie(cells=[IGNCell(c.cell_id, c.lat, c.lon) for c in cells], pipeline_ts=ts)
 
     @task(execution_timeout=timedelta(hours=2))
     def ingestion_open_meteo(_anfr):
@@ -265,12 +268,12 @@ def offgrid_safety_datalake():
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()
     arcep = ingestion_arcep_couverture()
-    ign = ingestion_ign_altimetrie()
+    ign = ingestion_ign_altimetrie(anfr)  # relief sur les zones blanches (calculées depuis l'ANFR)
     vigilance = ingestion_meteofrance_vigilance()
     vizier = ingestion_vizier_hipparcos()
     jpl = ingestion_jpl_de421()
     celestrak = ingestion_celestrak_gp()
-    meteo = ingestion_open_meteo(anfr)  # seule dépendance entre ingestions
+    meteo = ingestion_open_meteo(anfr)  # dépend de l'ANFR (zones blanches)
 
     xfer = transfer_to_hdfs(
         [anfr, meteo, arcep, ign, vigilance, vizier, jpl, celestrak]

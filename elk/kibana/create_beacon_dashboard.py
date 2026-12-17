@@ -21,6 +21,11 @@ from create_usage_dashboard import KBN, default_params, req  # noqa: E402
 DV = "beacon-cells"
 DASH_ID = "offgrid-beacon"
 VERSION = "8.15.3"
+# Contour France métropolitaine + Corse (lon, lat) — mêmes polygones que la sélection des cellules
+# (ingestion/open_meteo.py FRANCE_POLYGONS) : la carte n'a besoin d'aucun service externe.
+FRANCE_POLYGONS = [[[2.55,51.1],[2.9,50.7],[3.6,50.5],[4.15,50.25],[4.2,50.0],[4.45,49.97],[4.7,50.1],[4.8,50.17],[4.9,50.15],[4.85,49.8],[5.4,49.6],[5.9,49.5],[6.4,49.47],[7.0,49.15],[7.6,49.05],[8.2,48.97],[7.8,48.6],[7.6,48.1],[7.55,47.6],[7.0,47.45],[6.9,47.3],[6.45,46.95],[6.1,46.6],[6.0,46.4],[6.25,46.3],[6.8,46.45],[7.05,45.95],[6.8,45.75],[7.15,45.25],[6.65,45.05],[7.05,44.7],[6.85,44.4],[7.7,44.15],[7.5,43.78],[7.0,43.5],[6.6,43.15],[5.9,43.1],[5.0,43.35],[4.4,43.45],[3.5,43.25],[3.05,42.9],[3.15,42.45],[2.6,42.35],[1.8,42.45],[1.4,42.6],[0.7,42.85],[0.0,42.7],[-0.6,42.8],[-1.4,43.05],[-1.8,43.4],[-1.45,43.6],[-1.2,44.5],[-1.25,45.5],[-1.2,46.0],[-2.2,46.9],[-2.5,47.3],[-3.4,47.7],[-4.4,47.8],[-4.8,48.3],[-4.6,48.6],[-3.5,48.85],[-2.7,48.55],[-1.6,48.65],[-1.9,49.7],[-1.25,49.7],[-1.1,49.35],[0.2,49.45],[0.15,49.7],[1.4,50.1],[1.6,50.9],[2.55,51.1]],[[9.35,43.02],[9.55,42.6],[9.55,42.1],[9.25,41.4],[9.1,41.35],[8.75,41.6],[8.6,41.95],[8.55,42.35],[8.75,42.6],[9.0,42.75],[9.35,43.02]]]
+
+
 STATUS_COLORS = {"GO": "#2ecc71", "PRUDENCE": "#f39c12", "NO_GO": "#c0392b"}
 
 
@@ -113,26 +118,22 @@ def status_map() -> dict:
         "padding": 8,
         "autosize": {"type": "fit", "contains": "padding"},
         "background": "#f7f9fb",
-        "signals": [
-            {"name": "zoom", "value": 5.3},
-            {"name": "latitude", "value": 46.4},
-            {"name": "longitude", "value": 2.6},
-        ],
         "projections": [
             {
                 "name": "projection",
                 "type": "mercator",
-                "scale": {"signal": "256 * pow(2, zoom) / (2 * PI)"},
-                "rotate": [{"signal": "-longitude"}, 0, 0],
-                "center": [0, {"signal": "latitude"}],
-                "translate": [{"signal": "width/2"}, {"signal": "height/2"}],
+                "fit": {"signal": "data('france')"},
+                "size": {"signal": "[width, height]"},
             }
         ],
         "data": [
             {
-                "name": "world",
-                "url": {"%type%": "emsfile", "name": "World Countries"},
-                "format": {"type": "json", "property": "features"},
+                "name": "france",
+                "values": [
+                    {"type": "Feature", "properties": {},
+                     "geometry": {"type": "Polygon", "coordinates": [poly]}}
+                    for poly in FRANCE_POLYGONS
+                ],
             },
             {
                 "name": "cells",
@@ -183,14 +184,14 @@ def status_map() -> dict:
                 "range": list(STATUS_COLORS.values()),
             }
         ],
-        "legends": [{"fill": "status", "title": "Statut au début de la période", "orient": "top-left"}],
+        "legends": [{"fill": "status", "title": "Statut", "orient": "top-left"}],
         "marks": [
             {
                 "type": "shape",
-                "from": {"data": "world"},
+                "from": {"data": "france"},
                 "encode": {
                     "update": {
-                        "fill": {"value": "#eef2f6"},
+                        "fill": {"value": "#e8edf2"},
                         "stroke": {"value": "#9aa8b5"},
                         "strokeWidth": {"value": 0.7},
                     }

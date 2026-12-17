@@ -10,7 +10,7 @@ SOURCE (sans clé, stockage objet public OVH, API S3) :
     Un dossier par trimestre (ex. 2026_T2/Metropole/...), un fichier par opérateur et techno :
         <AAAA>_T<n>_couv_Metropole_<OP>_<techno>_<usage>.gpkg.7z   (GeoPackage compressé, Lambert-93)
     4G data : publiée chaque trimestre ; 2G3G voix : semestrielle (T2, T4).
-    Codes opérateur dans les noms de fichiers : OF (Orange), SFR, FREE, BYT (Bouygues) — vérifier avec --list. La 2G seule de Free n'est plus publiée
+    Codes opérateur dans les noms de fichiers : OF (Orange), SFR0 (SFR), FREE (Free), BOUY (Bouygues) — vérifier avec --list. La 2G seule de Free n'est plus publiée
     depuis 2024 T4 -> on prend 2G3G voix (2G et 3G réunies), disponible pour les 4 opérateurs.
     Licence Ouverte Etalab 2.0 — « Source : Arcep ».
 
@@ -469,7 +469,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Ingestion ARCEP couverture mobile -> raw/arcep/couverture_mobile/")
     ap.add_argument("--list", action="store_true", help="liste trimestres et fichiers, ne télécharge rien")
     ap.add_argument("--products", nargs="+", default=DEFAULT_PRODUCTS, help="ex. 4G_data 2G3G_voix")
-    ap.add_argument("--operators", nargs="+", help="codes des noms de fichiers, ex. OF SFR FREE BYT (défaut : tous)")
+    ap.add_argument("--operators", nargs="+", help="codes des noms de fichiers : OF SFR0 FREE BOUY (défaut : tous)")
     ap.add_argument("--quarter", help="ex. 2026_T2 (défaut : le plus récent par produit)")
     ap.add_argument("--date", type=date.fromisoformat)
     ap.add_argument("--force", action="store_true")
