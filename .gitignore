@@ -226,3 +226,4 @@ __marimo__/
 # Projet
 datalake/
 airflow/logs/
+beacon_runs/
