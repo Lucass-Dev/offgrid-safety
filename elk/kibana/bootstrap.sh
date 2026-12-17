@@ -57,6 +57,9 @@ run_retry usage python3 "${DIR}/create_usage_dashboard.py"
 echo "==> Dashboard Beacon (zones blanches)"
 run_retry beacon python3 "${DIR}/create_beacon_dashboard.py"
 
+echo "==> Dashboard qualité des données"
+run_retry quality python3 "${DIR}/create_quality_dashboard.py"
+
 echo "==> Dashboards par API"
 run_retry apis python3 "${DIR}/create_all_api_dashboards.py"
 
