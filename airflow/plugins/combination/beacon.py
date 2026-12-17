@@ -43,6 +43,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
+from ingestion.vizier_hipparcos import NAV_STARS
 from spark.session import build_spark, hdfs_datalake_uri
 
 log = logging.getLogger("combine_beacon")
@@ -572,11 +573,13 @@ def run(
         vig = read_formatted(spark, root, "vigilance", ingest_ts)
         sats = [r.asDict() for r in read_formatted(spark, root, "celestrak", ingest_ts).collect()]
         vz = read_formatted(spark, root, "vizier", ingest_ts)
-        stars_df = vz.where(F.col("nav_name").isNotNull())
-        if stars_df.limit(1).count() == 0:          # repli : étoiles les plus brillantes
+        # 33 repères de navigation (liste de l'ingestion VizieR) ; repli : étoiles V < 2
+        stars_df = vz.where(F.col("hip").isin(list(NAV_STARS)))
+        if stars_df.limit(1).count() == 0:
             stars_df = vz.where(F.col("vmag") < 2.0)
         stars = [
-            {"hip": r["hip"], "name": r["nav_name"] or f"HIP {r['hip']}", "ra_deg": r["ra_deg"],
+            {"hip": r["hip"], "name": NAV_STARS.get(r["hip"], (r["nav_name"] or f"HIP {r['hip']}",))[0],
+             "ra_deg": r["ra_deg"],
              "dec_deg": r["dec_deg"], "vmag": r["vmag"] if r["vmag"] is not None else 9.0}
             for r in stars_df.select("hip", "nav_name", "ra_deg", "dec_deg", "vmag").collect()
             if r["ra_deg"] is not None and r["dec_deg"] is not None

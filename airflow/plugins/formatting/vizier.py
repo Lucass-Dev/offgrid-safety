@@ -12,6 +12,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DoubleType, LongType, StringType, StructField, StructType
 
+from ingestion.vizier_hipparcos import NAV_STARS
 from formatting.common import (
     LAYER_FMT,
     LAYER_RAW,
@@ -26,14 +27,7 @@ from spark.session import build_spark, hdfs_datalake_uri
 log = logging.getLogger("format_vizier")
 API = "vizier"
 
-NAV_HIP = {
-    11767: "Polaris",
-    72607: "Kochab",
-    54061: "Dubhe",
-    53910: "Merak",
-    32349: "Sirius",
-    91262: "Véga",
-}
+NAV_HIP = {hip: v[0] for hip, v in NAV_STARS.items()}   # 33 repères (source unique : ingestion)
 
 SCHEMA = StructType(
     [
@@ -131,7 +125,9 @@ def _from_tsv_spark(spark: SparkSession, path: str, ingest_ts: str):
         F.col("SpType").cast("string").alias("sp_type")
         if "SpType" in cols
         else F.lit(None).cast("string").alias("sp_type"),
-        F.lit(None).cast("string").alias("nav_name"),
+        F.create_map(
+            *[x for hip, name in NAV_HIP.items() for x in (F.lit(hip).cast("long"), F.lit(name))]
+        )[F.col("HIP").cast("long")].alias("nav_name"),
         F.lit(ingest_ts).alias("ingest_ts"),
         F.lit(now_iso()).alias("formatted_at"),
     ).where(F.col("hip").isNotNull())
