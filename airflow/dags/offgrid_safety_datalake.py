@@ -69,10 +69,17 @@ from monitoring.metrics import run as run_pipeline_metrics
 from quality.report import run as run_quality_report
 
 
+def run_moment(ctx=None) -> datetime:
+    """Instant de référence du run : logical_date, ou run_after pour un run manuel
+    (Airflow 3 : « airflow dags trigger » crée un run sans logical_date). Identique pour toutes les tâches du run."""
+    ctx = ctx or get_current_context()
+    moment = ctx.get("logical_date") or ctx["dag_run"].run_after
+    return moment.astimezone(UTC)
+
+
 def pipeline_timestamp() -> str:
     """Timestamp de déclenchement du run Airflow → dossier raw/<api>/<ts>/."""
-    logical = get_current_context()["logical_date"]
-    return logical.strftime("%Y%m%dT%H%M%SZ")
+    return run_moment().strftime("%Y%m%dT%H%M%SZ")
 
 
 def env_flag(name: str, default: str = "false") -> bool:
@@ -96,7 +103,8 @@ def local_datalake():
     start_date=datetime(2026, 1, 1, tzinfo=UTC),
     catchup=False,
     max_active_runs=1,
-    # Evite 8 SparkSession local[*] simultanés → OOM JVM / ES kill (exit 137)
+    # 2 tâches en parallèle (ingestions), mais une seule SparkSession à la fois :
+    # pool « spark » à 1 place (créé par entrypoint.sh) → évite l'OOM JVM (exit 137)
     max_active_tasks=2,
     is_paused_upon_creation=env_flag("DAG_PAUSED_UPON_CREATION", "false"),
     default_args={"retries": 2, "retry_delay": timedelta(minutes=10)},
@@ -166,100 +174,100 @@ def offgrid_safety_datalake():
         return run_transfer_hdfs()
 
     # --- Formatage raw → Delta (parallèle après HDFS) ---
-    @task
+    @task(pool="spark")
     def format_ign_delta(_transfer):
         return run_format_ign(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_anfr_delta(_transfer):
         return run_format_anfr(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_openmeteo_delta(_transfer):
         return run_format_openmeteo(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_vigilance_delta(_transfer):
         return run_format_vigilance(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_arcep_delta(_transfer):
         # Inventaire des .gpkg.7z (binaire restant en raw)
         return run_format_arcep(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_celestrak_delta(_transfer):
         return run_format_celestrak(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_vizier_delta(_transfer):
         return run_format_vizier(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def format_jpl_delta(_transfer):
         # Métadonnées SPK (le .bsp reste binaire en raw)
         return run_format_jpl(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def combine_ign_relief(_fmt_ign):
         # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
         return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
 
-    @task(execution_timeout=timedelta(minutes=45))
+    @task(pool="spark", execution_timeout=timedelta(minutes=45))
     def combine_arcep_cells(_fmt: list):
         # Croisement zones blanches (ANFR > 5 km) × couverture 4G officielle ARCEP des 4 opérateurs
         return run_combine_arcep_cells(ingest_ts=pipeline_timestamp())
 
-    @task(execution_timeout=timedelta(minutes=30))
+    @task(pool="spark", execution_timeout=timedelta(minutes=30))
     def combine_beacon(_fmt: list):
         # Usage Beacon : 1 ligne / cellule zone blanche / heure → GO / PRUDENCE / NO_GO
         return run_combine_beacon(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_beacon(_usage_beacon):
         # usage/beacon/cells_hourly → beacon-cells (carte Kibana GO / PRUDENCE / NO_GO)
         return run_index_beacon(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_ign_relief(_usage_ign):
         # Exposition métier : usage → Elasticsearch → Kibana
         return run_index_ign_relief(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_anfr_antennes(_fmt_anfr):
         # Détail ANFR formatted → api-anfr (échantillon plafonné)
         return run_index_anfr(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_openmeteo(_fmt):
         return run_index_openmeteo(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_vigilance(_fmt):
         return run_index_vigilance(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_arcep(_fmt):
         return run_index_arcep(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_celestrak(_fmt):
         return run_index_celestrak(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_vizier(_fmt):
         return run_index_vizier(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_jpl(_fmt):
         return run_index_jpl(ingest_ts=pipeline_timestamp())
 
-    @task
+    @task(pool="spark")
     def index_api_manifests(_xfer, _indexed: list):
         # Un doc run par API (manifest HDFS) → api-<api>-runs pour dashboards Kibana
         return run_index_manifests(ingest_ts=pipeline_timestamp())
 
-    @task(execution_timeout=timedelta(minutes=30))
+    @task(pool="spark", execution_timeout=timedelta(minutes=30))
     def quality_report(_done: list):
         # Bonus qualité : règles par source sur formatted + usage → index data-quality (Kibana)
         return run_quality_report(ingest_ts=pipeline_timestamp())
@@ -269,7 +277,7 @@ def offgrid_safety_datalake():
         # Bonus monitoring : état / durée de chaque tâche, du run, de HDFS et d'ES → pipeline-metrics
         ctx = get_current_context()
         return run_pipeline_metrics(
-            ingest_ts=pipeline_timestamp(), run_id=ctx["run_id"], logical_date=ctx["logical_date"]
+            ingest_ts=pipeline_timestamp(), run_id=ctx["run_id"], logical_date=run_moment(ctx)
         )
 
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---

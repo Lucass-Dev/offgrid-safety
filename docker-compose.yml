@@ -6,6 +6,7 @@ services:
     ports:
       - "8080:8080"
     environment:
+      - AIRFLOW__EXECUTION_API__JWT_EXPIRATION_TIME=3600
       - LOCAL_DATALAKE=/opt/airflow/datalake
       # Login UI fixe (Airflow 3 Simple Auth Manager)
       - AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS=admin:admin
@@ -42,6 +43,9 @@ services:
   # --- Cluster HDFS simple (3 nœuds) : 1 NameNode + 2 DataNodes ---
   namenode:
     image: apache/hadoop:3.5.0
+    user: root
+    volumes:
+      - hdfs_name:/tmp/hadoop-root/dfs
     hostname: namenode
     command: ["hdfs", "namenode"]
     ports:
@@ -54,6 +58,9 @@ services:
 
   datanode1:
     image: apache/hadoop:3.5.0
+    user: root
+    volumes:
+      - hdfs_data1:/tmp/hadoop-root/dfs
     hostname: datanode1
     command: ["hdfs", "datanode"]
     ports:
@@ -65,6 +72,9 @@ services:
 
   datanode2:
     image: apache/hadoop:3.5.0
+    user: root
+    volumes:
+      - hdfs_data2:/tmp/hadoop-root/dfs
     hostname: datanode2
     command: ["hdfs", "datanode"]
     # Port HTTP interne 9865 (sinon conflit avec datanode1:9864 sur l'hôte).
@@ -201,3 +211,6 @@ services:
 
 volumes:
   elasticsearch_data:
+  hdfs_name:
+  hdfs_data1:
+  hdfs_data2:
