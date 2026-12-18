@@ -227,3 +227,4 @@ __marimo__/
 datalake/
 airflow/logs/
 beacon_runs/
+.DS_Store

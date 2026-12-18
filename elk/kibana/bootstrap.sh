@@ -66,6 +66,9 @@ run_retry monitoring python3 "${DIR}/create_monitoring_dashboard.py"
 echo "==> Dashboard satellites temps réel (Kafka)"
 run_retry live python3 "${DIR}/create_live_dashboard.py"
 
+echo "==> Dashboard ML couverture opérateurs"
+run_retry ml python3 "${DIR}/create_ml_dashboard.py"
+
 echo "==> Dashboards par API"
 run_retry apis python3 "${DIR}/create_all_api_dashboards.py"
 
