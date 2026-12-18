@@ -14,6 +14,7 @@ Ordre :
             ──> format_* (8 APIs, en parallèle)
             ──> combine_ign_relief ──> index_ign_relief
             ──> combine_arcep_cells (zones blanches × couverture ARCEP)
+                ──> ml_arcep_operateurs (MLlib : niveau ARCEP par opérateur, validation spatiale) ──> index_ml_arcep
             ──> combine_beacon (openmeteo + anfr + vigilance + celestrak + vizier + jpl + ign + arcep) ──> index_beacon
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
@@ -53,6 +54,7 @@ from indexing.celestrak import run as run_index_celestrak
 from indexing.ign_relief import run as run_index_ign_relief
 from indexing.jpl import run as run_index_jpl
 from indexing.manifests import run as run_index_manifests
+from indexing.ml_arcep import run as run_index_ml_arcep
 from indexing.openmeteo import run as run_index_openmeteo
 from indexing.vigilance import run as run_index_vigilance
 from indexing.vizier import run as run_index_vizier
@@ -65,6 +67,7 @@ from ingestion.meteofrance_vigilance import run as run_meteofrance_vigilance
 from ingestion.open_meteo import Storage as LakeStorage, run as run_open_meteo, zone_cells
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
+from ml.arcep_operateurs import run as run_ml_arcep_operateurs
 from monitoring.metrics import run as run_pipeline_metrics
 from quality.report import run as run_quality_report
 
@@ -223,6 +226,17 @@ def offgrid_safety_datalake():
         # Usage Beacon : 1 ligne / cellule zone blanche / heure → GO / PRUDENCE / NO_GO
         return run_combine_beacon(ingest_ts=pipeline_timestamp())
 
+    @task(pool="spark", execution_timeout=timedelta(minutes=45))
+    def ml_arcep_operateurs(_inputs: list):
+        # ML : niveau de couverture 4G ARCEP par opérateur (ANFR + relief IGN → MLlib, baselines,
+        # validation croisée spatiale par département) → usage/ml/arcep_operateurs
+        return run_ml_arcep_operateurs(ingest_ts=pipeline_timestamp())
+
+    @task(pool="spark")
+    def index_ml_arcep(_ml):
+        # usage/ml/arcep_operateurs → ml-arcep-* (dashboard « ML couverture opérateurs »)
+        return run_index_ml_arcep(ingest_ts=pipeline_timestamp())
+
     @task(pool="spark")
     def index_beacon(_usage_beacon):
         # usage/beacon/cells_hourly → beacon-cells (carte Kibana GO / PRUDENCE / NO_GO)
@@ -273,7 +287,7 @@ def offgrid_safety_datalake():
         return run_quality_report(ingest_ts=pipeline_timestamp())
 
     @task(trigger_rule="all_done", execution_timeout=timedelta(minutes=15), retries=0)
-    def pipeline_metrics(_quality):
+    def pipeline_metrics(_done: list):
         # Bonus monitoring : état / durée de chaque tâche, du run, de HDFS et d'ES → pipeline-metrics
         ctx = get_current_context()
         return run_pipeline_metrics(
@@ -309,6 +323,7 @@ def offgrid_safety_datalake():
         [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl, fmt_ign, usage_arcep]
     )
     indexed_beacon = index_beacon(usage_beacon)
+    indexed_ml = index_ml_arcep(ml_arcep_operateurs([usage_arcep, fmt_anfr, fmt_ign]))
     indexed_ign = index_ign_relief(usage_ign)
     indexed_anfr = index_anfr_antennes(fmt_anfr)
     indexed_meteo = index_openmeteo(fmt_meteo)
@@ -332,7 +347,7 @@ def offgrid_safety_datalake():
         ],
     )
     quality = quality_report([indexed_manifests, indexed_beacon])
-    pipeline_metrics(quality)
+    pipeline_metrics([quality, indexed_ml])
 
 
 offgrid_safety_datalake()
