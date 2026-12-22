@@ -435,7 +435,7 @@ function satStep(t,on){over=0;sats.forEach(s=>{const q=on?A.pos(s,t):null;if(!SB
   s.drop.geometry.setFromPoints([p,new T.Vector3(p.x,TOP,p.z)]);s.ring.position.set(p.x,TOP+.03,p.z);});
   if(on&&!over&&(t<scan||t>scan+6e5||(next&&t>next.t))){scan=t;next=null;for(let u=t;u<t+36e5&&!next;u+=3e4)for(const s of sats)if(SB(A.pos(s,u))){next={n:s.n,t:u};break;}}}
 /* caméra */
-const def={x:.3,z:.34,d:25,yaw:0,pitch:46},v={...def},goal={...def};
+const def={x:.35,z:.45,d:25,yaw:0,pitch:46},v={...def},goal={...def};
 function place(){const a=v.pitch*R2,y=v.yaw*R2,d=v.d;cam.position.set(v.x+d*Math.cos(a)*Math.sin(y),d*Math.sin(a),v.z+d*Math.cos(a)*Math.cos(y));cam.lookAt(v.x,.1,v.z);cellSize(Math.max(.02,Math.min(.052,.0025*v.d)),Math.max(.1,Math.min(1,v.d/19)));}
 const st={H:0,t:0,terr:null,cell:-1,hov:null},SKY=[[-14,'#0b1626','#16293f'],[-6,'#1c2f4c','#4c4f6c'],[0,'#2c5f74','#6f8f94'],[8,'#2a6f7e','#4f97a2'],[90,'#2a6f7e','#4f97a2']];
 function sky(alt){let i=1;while(i<SKY.length-1&&alt>SKY[i][0])i++;const a=SKY[i-1],b=SKY[i],k=Math.max(0,Math.min(1,(alt-a[0])/(b[0]-a[0]))),m=j=>'#'+new T.Color(a[j]).lerp(new T.Color(b[j]),k).getHexString();box.style.background='linear-gradient('+m(1)+','+m(2)+' 45%)';S.fog.color.set(m(2)).convertSRGBToLinear();}
@@ -460,7 +460,7 @@ function frame(n){run=requestAnimationFrame(frame);if(!on||!vis||document.hidden
   dirty=false;A.tick(t,{over,next,...info});}
 function size(){const w=box.clientWidth,h=box.clientHeight;if(!w||!h)return;if(!big)R.setPixelRatio(Math.min(devicePixelRatio||1,1.5));R.setSize(w,h,false);cam.aspect=w/h;const f=A.free();cam.setViewOffset(w,h,w/2-f.x-f.w/2,h/2-f.y-f.h/2,w,h);fr={w:f.w/h,h:f.h/h};refit();dirty=true;}
 let fr={w:.8,h:.5},cur=null;const need=(w,h)=>Math.max(w/fr.w,h/fr.h)/.536;
-function refit(){if(!cur){goal.d=need(A.free().w<500?11.4:10.6,8.3);}else goal.d=Math.max(2.1,need(cur.w*1.42,cur.h*1.32));if(!sized){v.d=goal.d;sized=1;}}let sized=0;
+function refit(){if(!cur){goal.d=(A.free().w<500?need(11.4,8.3):need(12.8,10));}else goal.d=Math.max(2.1,need(cur.w*1.42,cur.h*1.32));if(!sized){v.d=goal.d;sized=1;}}let sized=0;
 new IntersectionObserver(e=>{vis=e[0].isIntersecting;dirty=true;}).observe(box);
 /* pointage */
 const ray=new T.Raycaster(),m2=new T.Vector2(),v3=new T.Vector3();
