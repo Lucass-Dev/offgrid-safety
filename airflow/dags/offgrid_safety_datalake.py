@@ -21,6 +21,9 @@ Ordre :
             ──> quality_report (contrôles formatted + usage → data-quality)
             ──> pipeline_metrics (tâches, run, HDFS, ES → pipeline-metrics ; tourne même en cas d'échec)
 
+Alerting : toute relance, tout échec de tâche et tout run en échec → index pipeline-alerts
+(dashboard « Alertes du pipeline ») + webhook optionnel ALERT_WEBHOOK_URL.
+
 Données de référence (VizieR, JPL) et ARCEP (trimestriel) : si déjà ingérées lors d'un run précédent,
 la tâche ne retélécharge rien et renvoie le manifeste existant. CelesTrak : pas plus d'un téléchargement
 toutes les 2 h (règle du site). Les format_* résolvent alors la dernière partition raw disponible.
@@ -68,6 +71,7 @@ from ingestion.open_meteo import Storage as LakeStorage, run as run_open_meteo, 
 from ingestion.transfer_hdfs import run as run_transfer_hdfs
 from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
 from ml.arcep_operateurs import run as run_ml_arcep_operateurs
+from monitoring.alerts import run_failed, task_failed, task_retry
 from monitoring.metrics import run as run_pipeline_metrics
 from quality.report import run as run_quality_report
 
@@ -110,7 +114,14 @@ def local_datalake():
     # pool « spark » à 1 place (créé par entrypoint.sh) → évite l'OOM JVM (exit 137)
     max_active_tasks=2,
     is_paused_upon_creation=env_flag("DAG_PAUSED_UPON_CREATION", "false"),
-    default_args={"retries": 2, "retry_delay": timedelta(minutes=10)},
+    default_args={
+        "retries": 2,
+        "retry_delay": timedelta(minutes=10),
+        # Alerting : échec définitif / relance → logs + index pipeline-alerts (+ webhook si ALERT_WEBHOOK_URL)
+        "on_failure_callback": task_failed,
+        "on_retry_callback": task_retry,
+    },
+    on_failure_callback=run_failed,
     tags=["beacon", "ingestion"],
 )
 def offgrid_safety_datalake():
