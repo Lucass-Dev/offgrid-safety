@@ -254,6 +254,34 @@ def grid_cells(step_km: float = DEFAULT_STEP_KM, strict: bool = False) -> list[C
     return cells
 
 
+def france_grid(step_km: float = ZONE_STEP_KM) -> list[Cell]:
+    """Cellules dont le centre est réellement en France (contour IGN, voir france_contour.py).
+    Même origine et même pas que grid_cells : les cellules communes gardent leur cell_id."""
+    try:
+        from ingestion import france_contour as fc
+    except ImportError:                       # script lancé seul, hors Airflow
+        import france_contour as fc
+    pts = [pt for p in FRANCE_POLYGONS for pt in p]
+    lon0, lat0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    west, south, east, north = fc.bbox()
+    dlat = step_km / 111.32
+    n0 = min(0, math.floor((south - lat0) / dlat))
+    rows, lat = [], lat0
+    while lat <= north + 1e-9:                # additions successives, comme grid_cells (mêmes arrondis)
+        rows.append(lat)
+        lat += dlat
+    rows = [lat0 + k * dlat for k in range(n0, 0)] + rows
+    cells = []
+    for lat in rows:
+        dlon = step_km / (111.32 * math.cos(math.radians(lat)))
+        lons, lon = [lon0 + k * dlon for k in range(min(0, math.floor((west - lon0) / dlon)), 0)], lon0
+        while lon <= east + 1e-9:
+            lons.append(lon)
+            lon += dlon
+        cells += [Cell(f"{lat:.4f}_{x:.4f}", round(lat, 4), round(x, 4)) for x in lons if fc.inside(x, lat)]
+    return cells
+
+
 def read_cells(path: str | Path) -> list[Cell]:
     """CSV avec au moins les colonnes cell_id, lat, lon."""
     with open(path, newline="", encoding="utf-8") as f:
@@ -410,7 +438,7 @@ def zone_cells(store: Storage, ts: str) -> tuple[list[Cell], dict]:
                             best = d
         return best
 
-    grid = grid_cells(ZONE_STEP_KM, strict=True)
+    grid = france_grid(ZONE_STEP_KM)
     prog = Progress("    calcul zones blanches", len(grid), "cellules")
     cells, dists = [], []
     for k, c in enumerate(grid):

@@ -37,7 +37,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from airflow.sdk import dag, get_current_context, task
-from airflow.timetables.trigger import DeltaTriggerTimetable
+from airflow.timetables.trigger import CronTriggerTimetable
 
 from combination.arcep_cells import run as run_combine_arcep_cells
 from combination.beacon import run as run_combine_beacon
@@ -48,6 +48,7 @@ from formatting.celestrak import run as run_format_celestrak
 from formatting.ign_altimetrie import run as run_format_ign
 from formatting.jpl import run as run_format_jpl
 from formatting.openmeteo import run as run_format_openmeteo
+from export.web_runs import run as run_export_site
 from formatting.vigilance import run as run_format_vigilance
 from formatting.vizier import run as run_format_vizier
 from indexing.anfr_antennes import run as run_index_anfr
@@ -106,7 +107,9 @@ def local_datalake():
 
 @dag(
     dag_id="offgrid_safety_datalake",
-    schedule=DeltaTriggerTimetable(timedelta(days=1)),
+    # Tous les jours à 8 h, heure de Paris (bulletin de vigilance du matin déjà publié).
+    # Machine éteinte à 8 h : le run du jour part dès le redémarrage ; les jours manqués ne sont pas rejoués.
+    schedule=CronTriggerTimetable("0 8 * * *", timezone="Europe/Paris"),
     start_date=datetime(2026, 1, 1, tzinfo=UTC),
     catchup=False,
     max_active_runs=1,
@@ -297,6 +300,11 @@ def offgrid_safety_datalake():
         # Bonus qualité : règles par source sur formatted + usage → index data-quality (Kibana)
         return run_quality_report(ingest_ts=pipeline_timestamp())
 
+    @task(pool="spark", execution_timeout=timedelta(minutes=20))
+    def export_site(_done: list):
+        # usage/ → usage/web/runs/<run>.json, lu par le site (service compose « web », http://localhost:8088)
+        return run_export_site(ingest_ts=pipeline_timestamp())
+
     @task(trigger_rule="all_done", execution_timeout=timedelta(minutes=15), retries=0)
     def pipeline_metrics(_done: list):
         # Bonus monitoring : état / durée de chaque tâche, du run, de HDFS et d'ES → pipeline-metrics
@@ -358,7 +366,8 @@ def offgrid_safety_datalake():
         ],
     )
     quality = quality_report([indexed_manifests, indexed_beacon])
-    pipeline_metrics([quality, indexed_ml])
+    site = export_site([quality, indexed_ml])
+    pipeline_metrics([site])
 
 
 offgrid_safety_datalake()
