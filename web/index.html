@@ -18,7 +18,7 @@ a{color:inherit}button,input{font:inherit;color:inherit}button{cursor:pointer}:f
 
 /* scène */
 .stage{position:relative;height:max(100svh,calc(900*var(--u)));overflow:hidden;background:#5e97c2}
-#map{position:absolute;inset:0}#gl,#flat,#flat svg,#flat canvas{position:absolute;inset:0;width:100%;height:100%}#gl{display:none;touch-action:pan-y;outline:0}.d3 #gl{display:block}.d3 #flat{display:none}
+#map{position:absolute;inset:0;overflow:hidden}#gl,#flat,#flat svg,#flat canvas{position:absolute;inset:0;width:100%;height:100%}#gl{display:none;touch-action:pan-y;outline:0}.d3 #gl{display:block}.d3 #flat{display:none}
 #map:not(.d3){background:#2a7480}#flat{left:calc(270*var(--u));right:calc(325*var(--u));top:calc(66*var(--u));bottom:calc(86*var(--u));width:auto;height:auto}#flat svg{overflow:visible}#flat canvas{pointer-events:none}
 #land path{fill:#fbf7ee;stroke:#cbbfa6;stroke-width:.8;cursor:pointer;vector-effect:non-scaling-stroke}#land path:hover{fill:#fde7b4}#land path.off{fill:#4d8b93;stroke:#7fb0b5}#land path.sel{stroke:var(--ink);stroke-width:1.5}
 .tip{position:absolute;pointer-events:none;background:var(--glass);border-radius:10px;padding:8px 12px;font-size:15px;line-height:1.35;max-width:240px;z-index:9}
@@ -34,7 +34,7 @@ a{color:inherit}button,input{font:inherit;color:inherit}button{cursor:pointer}:f
 .find{display:flex;margin-top:calc(11*var(--u));height:max(38px,calc(40*var(--u)));background:var(--pan);border-radius:calc(10*var(--u))}.find input{flex:1;border:0;background:none;padding:0 calc(12*var(--u));font:500 max(12px,calc(13*var(--u)))/1 var(--mono);border-radius:inherit}.find input::placeholder{color:#716c62;text-transform:uppercase;letter-spacing:.05em}.find button{border:0;background:none;width:44px;display:grid;place-items:center}.find svg{width:18px}
 .fmsg{font-weight:600;color:var(--no)!important}
 .fresh{position:absolute;left:calc(17*var(--u));top:calc(240*var(--u));width:max(200px,calc(250*var(--u)));color:#fff;font-size:max(13px,calc(14*var(--u)));line-height:1.4;background:rgba(20,62,72,.72);border-radius:calc(9*var(--u));padding:6px 9px;margin-left:-2px;pointer-events:none}
-.deck{--u:1px;display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:12px;padding:12px max(15px,calc(50vw - 700px)) 0}.deck .w{position:relative;inset:auto;width:auto;background:var(--pan);backdrop-filter:none;-webkit-backdrop-filter:none}.deck .bot{height:226px}.deck .rs i,.deck .tabs{background:var(--bg)}.deck .inf{grid-column:1/-1;height:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px;padding:14px}.deck .inf .lb{grid-column:1/-1}.deck .inf .ip{height:92px;background:var(--bg);margin-top:11px}
+.deck{--u:1px;display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:12px;padding:12px max(15px,calc(50vw - 700px)) 0}.deck .w{position:relative;inset:auto;width:auto;background:var(--pan);backdrop-filter:none;-webkit-backdrop-filter:none}.scope{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:14px 4px 4px}.scope h2{font-size:30px;letter-spacing:-.035em}.scope p{color:var(--soft);font-size:16px;flex:1 1 300px}.scope .btn{align-self:center;background:var(--am2)}.deck .bot{height:226px}.deck .rs i,.deck .tabs{background:var(--bg)}.deck .inf{grid-column:1/-1;height:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px;padding:14px}.deck .inf .lb{grid-column:1/-1}.deck .inf .ip{height:92px;background:var(--bg);margin-top:11px}
 .tm{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 calc(10*var(--u))}
 .cC{display:flex;flex-direction:column}
 .rs{display:grid;gap:calc(11*var(--u));margin-top:calc(14*var(--u))}.rs div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:calc(4*var(--u)) 10px;font-size:max(13px,calc(15*var(--u)));line-height:1.25}.rs b{font:500 max(12px,calc(14*var(--u)))/1.3 var(--mono)}.rs i{grid-column:1/-1;height:calc(8*var(--u));background:var(--pan);border-radius:9px;overflow:hidden}.rs i::before{content:"";display:block;height:100%;width:var(--w);background:#a59d8d;border-radius:9px}.rs div:first-child i::before{background:var(--am)}
@@ -107,6 +107,7 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
   <div class="w menu" id="menu" hidden></div>
 </section>
 <section class="deck" aria-label="Détails">
+  <div class="scope"><h2 id="scT"></h2><p id="scS"></p><button class="btn" id="scB" type="button" hidden>Toute la France</button></div>
   <div class="w bot cA" id="cA"></div>
   <div class="w bot cB"><div class="lb"><span>::Passages sur la France</span><label class="sw"><input type="checkbox" id="satOn" checked>Afficher</label></div><ul class="ps" id="passes"></ul></div>
   <div class="w bot cC"><div class="lb"><span>::Heure par heure</span><span class="lg" id="lg"></span></div><div class="ch" id="ch"></div><div class="tabs" role="tablist"><button role="tab" data-t="st" aria-selected="true">Statuts</button><button role="tab" data-t="sa" aria-selected="false">Satellites</button><button role="tab" data-t="so" aria-selected="false">Soleil</button></div></div>
@@ -689,8 +690,10 @@ function panel(){const c=cell>=0?C[cell]:null,ix=c?[cell]:terr?terr.ix:ALL,n=ix.
   if(!n){I(1,'0','zone');I(2,'–','meilleure heure');I(3,'–','4G selon l’ARCEP');}
   else if(c){I(1,nf(c[2])+' m','altitude');I(2,c[7]+' km/h','rafale la plus forte sur 24 h');I(3,c[5]?c[5]+' sur 4':'aucun','opérateurs déclarés en 4G par l’ARCEP');}
   else{terr?I(1,g+' km/h','rafale la plus forte sur 24 h'):I(1,nf(n),'zones à plus de 5 km d’une antenne');I(2,m[best].G?hh(HT[best]):'aucune',m[best].G?'heure la plus favorable, '+pc(m[best].G,n)+' en GO':'heure en GO');I(3,pc(cov,n),'déclarées en 4G par l’ARCEP'+(vg>1?' · vigilance '+VIG[vg]:''));}
+  set('scT',c?'Une zone, '+nm:terr?nm:'Toute la France');set('scS',(c?'Chiffres de cette seule zone sur 24 h.':n?'Chiffres sur '+nf(n)+' zone'+(n>1?'s':'')+' et 24 h.'+(terr?'':' Choisissez un département sur la carte pour voir les siens.'):'Aucune zone blanche ici.')+(terr||c?' Les passages de satellites restent ceux de toute la France.':''));$('scB').hidden=!(terr||c);
   cardA(ix);}
 $('crumb').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.a==='fr')reset();else if(b.dataset.a==='dp')pick({k:'d',id:C[cell][4]});else pick({k:'r',id:cell>=0?REGOF[C[cell][4]]:REGOF[terr.id]});});
+$('scB').addEventListener('click',()=>reset());
 $('iCsv').addEventListener('click',()=>csv('beacon_'+norm(terr.name).replace(/ /g,'_'),rows(terr.ix)));
 function pick(t){const deps=t.k==='r'?REG[t.id]:[t.id];terr={...t,deps,name:t.k==='r'?t.id:depName(t.id),ix:deps.flatMap(d=>byDep[d]||[])};cell=-1;$('q').value=terr.name;$('fmsg').hidden=true;view();render();if(scene&&mode3)scene.focus(terr.deps);}
 function reset(){terr=null;cell=-1;$('q').value='';$('fmsg').hidden=true;view();render();if(scene&&mode3)scene.focus(null);}
