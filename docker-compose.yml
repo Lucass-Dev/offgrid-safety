@@ -1,5 +1,6 @@
 services:
   airflow:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: airflow/Dockerfile
@@ -42,6 +43,7 @@ services:
 
   # --- Cluster HDFS simple (3 nœuds) : 1 NameNode + 2 DataNodes ---
   namenode:
+    restart: unless-stopped
     image: apache/hadoop:3.5.0
     user: root
     volumes:
@@ -57,6 +59,7 @@ services:
       ENSURE_NAMENODE_DIR: "/tmp/hadoop-root/dfs/name"
 
   datanode1:
+    restart: unless-stopped
     image: apache/hadoop:3.5.0
     user: root
     volumes:
@@ -71,6 +74,7 @@ services:
       - namenode
 
   datanode2:
+    restart: unless-stopped
     image: apache/hadoop:3.5.0
     user: root
     volumes:
@@ -109,6 +113,7 @@ services:
       retries: 20
 
   kibana:
+    restart: unless-stopped
     image: docker.elastic.co/kibana/kibana:8.15.3
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
@@ -146,6 +151,7 @@ services:
 
   # --- Bonus temps réel : satellites (SGP4, 30 s) → Kafka → Elasticsearch sat-live → Kibana ---
   kafka:
+    restart: unless-stopped
     image: apache/kafka:3.9.0
     environment:
       KAFKA_NODE_ID: 1
@@ -207,6 +213,23 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+    restart: unless-stopped
+
+  # --- Site Beacon : lit le dernier run dans HDFS → http://localhost:8088 ---
+  web:
+    image: python:3.12-slim
+    working_dir: /web
+    volumes:
+      - ./web:/web:ro
+    environment:
+      - HDFS_NAMENODE_HTTP=http://namenode:9870
+      - HDFS_BASE=/datalake
+      - PYTHONUNBUFFERED=1
+    command: ["python", "server.py"]
+    ports:
+      - "8088:8088"
+    depends_on:
+      - namenode
     restart: unless-stopped
 
 volumes:
