@@ -67,13 +67,26 @@ def load_omm() -> tuple[str, list[dict]]:
     raise FileNotFoundError("aucune orbite CelesTrak dans HDFS (le DAG n'a pas encore tourné)")
 
 
+# Orbite de service (révolutions / jour). Les satellites en montée d'orbite, en réserve ou retirés volent
+# à une autre altitude : ils ne sont pas comptés comme joignables.
+SERVICE_MM = {"GLOBALSTAR": 12.6227, "IRIDIUM": 14.3422}
+SERVICE_TOL = 0.01
+
+
+def in_service_orbit(name: str, mean_motion) -> bool:
+    for prefix, nominal in SERVICE_MM.items():
+        if name.upper().startswith(prefix):
+            return abs(float(mean_motion) - nominal) < SERVICE_TOL
+    return True                      # Inmarsat, Alphasat : règle GEO inchangée
+
+
 def usable(o: dict) -> bool:
     name = str(o.get("OBJECT_NAME", "")).upper()
     if " R/B" in name or " DEB" in name or "(DEB" in name:
         return False
     lo, hi = MEAN_MOTION_OK[o["_orbit"]]
     try:
-        return lo <= float(o["MEAN_MOTION"]) <= hi
+        return lo <= float(o["MEAN_MOTION"]) <= hi and in_service_orbit(name, o["MEAN_MOTION"])
     except (KeyError, TypeError, ValueError):
         return False
 
