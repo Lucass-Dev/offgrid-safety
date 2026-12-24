@@ -299,6 +299,19 @@ def sun_moon_itrs(eph, t):
 MEAN_MOTION_OK = {"LEO": (11.0, 16.5), "GEO": (0.9, 1.1)}   # révolutions / jour
 
 
+# Orbite de service (révolutions / jour). Les satellites en montée d'orbite, en réserve ou retirés volent
+# à une autre altitude : ils ne sont pas comptés comme joignables.
+SERVICE_MM = {"GLOBALSTAR": 12.6227, "IRIDIUM": 14.3422}
+SERVICE_TOL = 0.01
+
+
+def in_service_orbit(name: str, mean_motion) -> bool:
+    for prefix, nominal in SERVICE_MM.items():
+        if name.upper().startswith(prefix):
+            return abs(float(mean_motion) - nominal) < SERVICE_TOL
+    return True                      # Inmarsat, Alphasat : règle GEO inchangée
+
+
 def usable_satellite(row: dict) -> bool:
     """Vrai satellite de communication : ni corps de fusée (R/B) ni débris (DEB), orbite cohérente.
 
@@ -310,7 +323,7 @@ def usable_satellite(row: dict) -> bool:
         return False
     lo, hi = MEAN_MOTION_OK.get(row.get("orbit"), (0.0, 99.0))
     mm = row.get("mean_motion")
-    return mm is not None and lo <= float(mm) <= hi
+    return mm is not None and lo <= float(mm) <= hi and in_service_orbit(name, mm)
 
 
 def _satrec(row: dict):

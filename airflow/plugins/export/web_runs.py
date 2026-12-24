@@ -2,7 +2,7 @@
 Export des runs Beacon pour le site web.
 
 Lecture  : usage/beacon/cells_hourly, usage/arcep/cells_coverage, usage/ml/arcep_operateurs,
-           formatted/celestrak, formatted/vigilance (Delta, HDFS) ; contrôles qualité (Elasticsearch)
+           formatted/celestrak, formatted/vigilance, formatted/ign (Delta, HDFS) ; contrôles qualité (Elasticsearch)
 Écriture : usage/web/runs/<run>.json, lu par le service « web » (http://localhost:8088)
 
 Dans le DAG : tâche export_site, à la fin de chaque run.
@@ -24,6 +24,7 @@ from collections import Counter
 
 from pyspark.sql import functions as F
 
+from ingestion.ign_altimetrie import horizon_mask
 from ingestion.transfer_hdfs import DEFAULT_HDFS_BASE, hdfs_client
 from spark.session import build_spark, hdfs_datalake_uri
 
@@ -74,6 +75,16 @@ def ml_block(spark, run: str) -> tuple[dict, dict]:
     return ml, walk
 
 
+def horizons(spark, run: str) -> dict:
+    """→ {cell_id: hauteur de l'horizon en degrés dans 36 directions (0° = nord)}, relief IGN jusqu'à 20 km."""
+    df = at_or_before(spark, "formatted/ign", run)
+    if df is None:
+        return {}
+    return {r["cell_id"]: [round(v) for v in horizon_mask(r["center_z"], r["profiles"])]
+            for r in df.select("cell_id", "center_z", "profiles").collect()
+            if r["center_z"] is not None and r["profiles"]}
+
+
 def quality(run: str) -> list[list]:
     es = os.getenv("ELASTICSEARCH_URL", "http://elasticsearch:9200")
     body = {"query": {"term": {"run": run}}, "_source": ["source", "check", "status", "value"]}
@@ -94,6 +105,7 @@ def build(spark, run: str) -> dict:
     rows = df.select("cell_id", "lat", "lon", "elevation_m", "department", "arcep_n_operateurs_4g", "ts_utc",
                      "status", "sat_leo_visible", "gusts_kmh", "reasons", "sun_elev_deg").collect()
     ml, walk = ml_block(spark, run)
+    relief = horizons(spark, run)
     hours = sorted({r["ts_utc"] for r in rows})
     hidx = {h: i for i, h in enumerate(hours)}
     cells, sun = {}, [[] for _ in hours]
@@ -111,7 +123,7 @@ def build(spark, run: str) -> dict:
             sun[i].append(r["sun_elev_deg"])
     out = [[round(c["lat"], 4), round(c["lon"], 4), round(c["z"] or 0), c["d"], c["ops"] or 0, "".join(c["st"]),
             "".join(map(str, c["leo"])), round(c["g"]), c["rs"].most_common(1)[0][0] if c["rs"] else "",
-            walk.get(cid)] for cid, c in cells.items()]
+            walk.get(cid), relief.get(cid)] for cid, c in cells.items()]
 
     sats = []
     df = at_or_before(spark, "formatted/celestrak", run)
@@ -152,6 +164,7 @@ def run(ingest_ts: str | None = None, local: str | None = None, spark=None) -> d
             f.write(body)
     info = {"destination": dest, "cells": len(data["cells"]), "hours": len(data["hours"]), "sats": len(data["sats"]),
             "checks": len(data["quality"]), "conseils": sum(c[9] is not None for c in data["cells"]),
+            "horizons": sum(c[10] is not None for c in data["cells"]),
             "octets": len(body)}
     log.info("export ok | %s", " ".join(f"{k}={v}" for k, v in info.items()))
     return info
