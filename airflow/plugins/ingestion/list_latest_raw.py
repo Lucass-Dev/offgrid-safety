@@ -2,7 +2,7 @@
 Liste les dernières données raw présentes sur HDFS.
 
 Arborescence attendue :
-    /datalake/raw/<nom_api>/<timestamp_pipeline>/<fichiers>
+    /datalake/raw/<nom_api>/<entité>/<timestamp_pipeline>/<fichiers>
 
 Pour chaque API sous raw/, on prend le timestamp le plus récent
 (format %Y%m%dT%H%M%SZ) et on liste les fichiers de ce dossier.
@@ -36,7 +36,7 @@ def run(
     client = hdfs_client(namenode_http=nn)
 
     raw_root = f"{base}/{raw_subdir}"
-    # raw/<api>/<timestamp>/<fichier>
+    # raw/<api>/<entité>/<timestamp>/<fichier>
     by_api: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
 
     try:
@@ -49,6 +49,7 @@ def run(
             "latest_by_api": {},
         }
 
+    apis = [f"{group}/{entity}" for group in apis for entity in client.list(f"{raw_root}/{group}")]
     for api in apis:
         api_path = f"{raw_root}/{api}"
         try:

@@ -1,5 +1,5 @@
 """
-Indexe les _manifest.json de chaque API (HDFS raw/<api>/<ingest_ts>/)
+Indexe les _manifest.json de chaque API (HDFS raw/<api>/<entité>/<ingest_ts>/)
 vers Elasticsearch : api-<api>-runs
 
 Permet un dashboard Kibana par API dès l'ingestion (KPI run, durée, volumes).
@@ -15,6 +15,7 @@ from hdfs import InsecureClient
 
 from indexing.es_client import bulk_index, ensure_data_view, es_url, http_json
 from ingestion.transfer_hdfs import DEFAULT_HDFS_BASE, hdfs_client
+from ingestion.lake_paths import table
 
 log = logging.getLogger("index_manifests")
 
@@ -123,7 +124,7 @@ def run(
     for api in targets:
         ensure_runs_template(es, api)
         index = f"api-{api}-runs"
-        key = f"{base}/raw/{api}/{ingest_ts}/_manifest.json"
+        key = f"{base}/raw/{table(api)}/{ingest_ts}/_manifest.json"
         try:
             with client.read(key) as reader:
                 raw = reader.read()

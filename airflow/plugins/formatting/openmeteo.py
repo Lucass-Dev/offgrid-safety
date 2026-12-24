@@ -1,5 +1,5 @@
 """
-Formatage Open-Meteo : raw batch_*.json.gz → Delta formatted/openmeteo.
+Formatage Open-Meteo : raw batch_*.json.gz → Delta formatted/openmeteo/previsions.
 
 1 ligne / cellule (réponses horaires conservées en arrays numériques).
 Mode hybrid : responses = {arome, complement} — pas de best_match.
@@ -14,6 +14,7 @@ from pyspark.sql.types import StructType
 
 from formatting.common import LAYER_FMT, LAYER_RAW, now_iso, resolve_raw_ts, write_delta
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_openmeteo")
 API = "openmeteo"
@@ -127,8 +128,8 @@ def run(
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
     ts = resolve_raw_ts(API, ingest_ts)
-    src = f"{root}/{LAYER_RAW}/{API}/{ts}"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_RAW}/{table(API)}/{ts}"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
     pattern = f"{src}/batch_*.json.gz"
 
     own_spark = spark is None

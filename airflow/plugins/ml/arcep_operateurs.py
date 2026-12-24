@@ -15,8 +15,8 @@ Seules les cellules à terre sont gardées (altitude IGN présente : même masqu
 
 Entrées (dernière partition <= run) :
     usage/arcep/cells_coverage   cible : cov_OF / cov_SFR0 / cov_FREE / cov_BOUY (combine_arcep_cells)
-    formatted/anfr               supports 2G-5G (opérateur, génération, statut, hauteur, département)
-    formatted/ign                profils d'altitude 36 azimuts x 9 distances autour de chaque cellule
+    formatted/anfr/antennes               supports 2G-5G (opérateur, génération, statut, hauteur, département)
+    formatted/ign/altimetrie                profils d'altitude 36 azimuts x 9 distances autour de chaque cellule
 
 Features (1 ligne = 1 cellule x 1 opérateur, ~5 400 lignes) :
     opérateur      distance au support 4G en service le plus proche de cet opérateur, nombre de ses
@@ -757,10 +757,10 @@ def run(ingest_ts: str, spark: SparkSession | None = None, datalake_uri: str | N
         cov = read_table(spark, f"{root}/{LAYER_USAGE}/arcep/cells_coverage", ingest_ts, "arcep_cells")
         cells = [r.asDict() for r in cov.select("cell_id", "lat", "lon", *[f"cov_{op}" for op in OPERATORS])
                  .dropDuplicates(["cell_id"]).collect()]
-        anfr = read_table(spark, f"{root}/{LAYER_FMT}/anfr", ingest_ts, "anfr")
+        anfr = read_table(spark, f"{root}/{LAYER_FMT}/anfr/antennes", ingest_ts, "anfr")
         ant, dep = anfr_tables(anfr)
         try:
-            ign_df = read_table(spark, f"{root}/{LAYER_FMT}/ign", ingest_ts, "ign")
+            ign_df = read_table(spark, f"{root}/{LAYER_FMT}/ign/altimetrie", ingest_ts, "ign")
             ign = {r["cell_id"]: r.asDict(recursive=True) for r in
                    ign_df.select("cell_id", "center_z", "profiles", "azimuths_deg", "distances_km").collect()}
         except Exception as exc:                       # relief optionnel : features imputées

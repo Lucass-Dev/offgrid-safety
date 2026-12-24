@@ -1,5 +1,5 @@
 """
-Formatage JPL DE421 : métadonnées SPK (manifeste) → Delta formatted/jpl.
+Formatage JPL DE421 : métadonnées SPK (manifeste) → Delta formatted/jpl/ephemerides.
 
 Le .bsp reste binaire en raw ; formatted = 1 ligne de catalogue (corps, couverture).
 """
@@ -23,6 +23,7 @@ from pyspark.sql.types import (
 from formatting.common import LAYER_FMT, LAYER_RAW, now_iso, resolve_raw_ts, write_delta
 from ingestion.transfer_hdfs import DEFAULT_HDFS_BASE, hdfs_client
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_jpl")
 API = "jpl"
@@ -52,8 +53,8 @@ def run(
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
     ts = resolve_raw_ts(API, ingest_ts)
     base = os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE).rstrip("/")
-    manifest_key = f"{base}/{LAYER_RAW}/{API}/{ts}/_manifest.json"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    manifest_key = f"{base}/{LAYER_RAW}/{table(API)}/{ts}/_manifest.json"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
 
     client = hdfs_client()
     with client.read(manifest_key) as reader:

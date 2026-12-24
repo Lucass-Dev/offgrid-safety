@@ -1,7 +1,7 @@
 """
 Indexation ANFR formatted → Elasticsearch (datavis par API).
 
-Lecture  : hdfs://…/datalake/formatted/anfr (partition ingest_ts)
+Lecture  : hdfs://…/datalake/formatted/anfr/antennes (partition ingest_ts)
 Écriture : index ES api-anfr (id = ingest_ts:support_id:generation)
 
 Pour limiter la charge : ANFR_INDEX_MAX_ROWS (défaut 50000).
@@ -17,6 +17,7 @@ from pyspark.sql import functions as F
 
 from indexing.es_client import bulk_index, ensure_data_view, es_url, http_json
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("index_anfr")
 
@@ -62,7 +63,7 @@ def run(
 ) -> dict:
     es = es_url()
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
-    src = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_FMT}/{table(API)}"
     limit = max_rows
     if limit is None:
         limit = int(os.getenv("ANFR_INDEX_MAX_ROWS", str(DEFAULT_MAX_ROWS)))

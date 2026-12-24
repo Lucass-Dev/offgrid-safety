@@ -1,8 +1,8 @@
 """
-Formatage ANFR : raw JSONL.gz → table Delta formatted/anfr.
+Formatage ANFR : raw JSONL.gz → table Delta formatted/anfr/antennes.
 
-Lecture  : hdfs://…/datalake/raw/anfr/<ingest_ts>/{2G,3G,4G,5G}.jsonl.gz
-Écriture : hdfs://…/datalake/formatted/anfr (partition ingest_ts, overwrite idempotent)
+Lecture  : hdfs://…/datalake/raw/anfr/antennes/<ingest_ts>/{2G,3G,4G,5G}.jsonl.gz
+Écriture : hdfs://…/datalake/formatted/anfr/antennes (partition ingest_ts, overwrite idempotent)
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_anfr")
 
@@ -99,8 +100,8 @@ def run(
     datalake_uri: str | None = None,
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
-    src = f"{root}/{LAYER_RAW}/{API}/{ingest_ts}"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_RAW}/{table(API)}/{ingest_ts}"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
     pattern = f"{src}/*.jsonl.gz"
 
     own_spark = spark is None

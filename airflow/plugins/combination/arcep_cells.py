@@ -2,8 +2,8 @@
 Combination ARCEP × zones blanches : la carte officielle confirme-t-elle nos zones blanches ?
 
 Entrées :
-    formatted/openmeteo      cellules zone blanche (calculées depuis l'ANFR : > 5 km de toute antenne 4G)
-    raw/arcep/<ts>/4G_data   couverture théorique 4G des 4 opérateurs (GeoPackage .7z, Lambert-93,
+    formatted/openmeteo/previsions      cellules zone blanche (calculées depuis l'ANFR : > 5 km de toute antenne 4G)
+    raw/arcep/couverture/<ts>/4G_data   couverture théorique 4G des 4 opérateurs (GeoPackage .7z, Lambert-93,
                              1 multipolygone par département et par niveau de couverture)
 
 Sortie : hdfs://…/datalake/usage/arcep/cells_coverage (Delta, partition ingest_ts, overwrite idempotent)
@@ -94,7 +94,7 @@ def gpkg_wkb(blob: bytes) -> bytes:
 
 def find_archives(run_ts: str) -> tuple[str, list[Path]]:
     """Archives 4G_data du trimestre : datalake local du conteneur, sinon téléchargées depuis HDFS."""
-    root = Path(os.getenv("LOCAL_DATALAKE", "datalake")) / LAYER_RAW / "arcep"
+    root = Path(os.getenv("LOCAL_DATALAKE", "datalake")) / LAYER_RAW / "arcep" / "couverture"
     parts = sorted(p.name for p in root.glob("*") if p.is_dir()) if root.is_dir() else []
     parts = [p for p in parts if p <= run_ts] or parts
     for part in reversed(parts):
@@ -107,7 +107,7 @@ def find_archives(run_ts: str) -> tuple[str, list[Path]]:
 
     base = os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE).rstrip("/")
     client = hdfs_client()
-    dirs = sorted(d for d in client.list(f"{base}/{LAYER_RAW}/arcep") if TS_RE.match(d))
+    dirs = sorted(d for d in client.list(f"{base}/{LAYER_RAW}/arcep/couverture") if TS_RE.match(d))
     dirs = [d for d in dirs if d <= run_ts] or dirs
     if not dirs:
         raise RuntimeError("ARCEP : aucune archive 4G_data (local ni HDFS)")
@@ -115,9 +115,9 @@ def find_archives(run_ts: str) -> tuple[str, list[Path]]:
     dst = Path(tempfile.gettempdir()) / "arcep_raw" / part
     dst.mkdir(parents=True, exist_ok=True)
     out = []
-    for name in client.list(f"{base}/{LAYER_RAW}/arcep/{part}/4G_data"):
+    for name in client.list(f"{base}/{LAYER_RAW}/arcep/couverture/{part}/4G_data"):
         if name.endswith(".gpkg.7z"):
-            client.download(f"{base}/{LAYER_RAW}/arcep/{part}/4G_data/{name}", str(dst / name), overwrite=True)
+            client.download(f"{base}/{LAYER_RAW}/arcep/couverture/{part}/4G_data/{name}", str(dst / name), overwrite=True)
             out.append(dst / name)
     return part, sorted(out)
 
@@ -181,7 +181,7 @@ def run(ingest_ts: str, spark: SparkSession | None = None, datalake_uri: str | N
     own = spark is None
     spark = spark or build_spark(app_name="combine-arcep-cells")
     try:
-        om = spark.read.format("delta").load(f"{root}/{LAYER_FMT}/openmeteo")
+        om = spark.read.format("delta").load(f"{root}/{LAYER_FMT}/openmeteo/previsions")
         parts = sorted(r[0] for r in om.select("ingest_ts").distinct().collect())
         part = ([p for p in parts if p <= ingest_ts] or parts)[-1]
         cells = [(r["cell_id"], r["lat"], r["lon"]) for r in

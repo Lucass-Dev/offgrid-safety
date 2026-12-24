@@ -31,10 +31,11 @@ services:
       - METEOFRANCE_API_KEY=${METEOFRANCE_API_KEY:-}
       - METEOFRANCE_APPLICATION_ID=${METEOFRANCE_APPLICATION_ID:-}
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - RAW_RETENTION_DAYS=${RAW_RETENTION_DAYS:-0}
     volumes:
       # Fichiers bruts gardés si le conteneur est recréé (évite de retélécharger l'ARCEP, ~2 Go)
       - airflow_datalake:/opt/airflow/datalake
-      # Hot-reload code sans rebuild (DAG + plugins)
+      # Code monté sans rebuild ; après une modification dans plugins : docker compose restart airflow
       - ./airflow/dags:/opt/airflow/dags
       - ./airflow/plugins:/opt/airflow/plugins
     depends_on:

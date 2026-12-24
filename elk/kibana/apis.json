@@ -9,7 +9,7 @@
     {
       "id": "anfr",
       "title": "ANFR — Antennes mobiles",
-      "raw_path": "raw/anfr",
+      "raw_path": "raw/anfr/antennes",
       "detail_index": "api-anfr",
       "runs_index": "api-anfr-runs",
       "panels": [
@@ -23,7 +23,7 @@
     {
       "id": "ign",
       "title": "IGN — Altimétrie / relief",
-      "raw_path": "raw/ign",
+      "raw_path": "raw/ign/altimetrie",
       "detail_index": "usage-ign-relief",
       "runs_index": "api-ign-runs",
       "panels": [
@@ -36,7 +36,7 @@
     {
       "id": "openmeteo",
       "title": "Open-Meteo — Météo zones blanches",
-      "raw_path": "raw/openmeteo",
+      "raw_path": "raw/openmeteo/previsions",
       "detail_index": "api-openmeteo",
       "runs_index": "api-openmeteo-runs",
       "panels": [
@@ -48,7 +48,7 @@
     {
       "id": "vigilance",
       "title": "Météo-France — Vigilance",
-      "raw_path": "raw/vigilance",
+      "raw_path": "raw/vigilance/cartes",
       "detail_index": "api-vigilance",
       "runs_index": "api-vigilance-runs",
       "panels": [
@@ -60,7 +60,7 @@
     {
       "id": "arcep",
       "title": "ARCEP — Couverture mobile",
-      "raw_path": "raw/arcep",
+      "raw_path": "raw/arcep/couverture",
       "detail_index": "api-arcep",
       "runs_index": "api-arcep-runs",
       "panels": [
@@ -72,7 +72,7 @@
     {
       "id": "celestrak",
       "title": "CelesTrak — Orbites satcom",
-      "raw_path": "raw/celestrak",
+      "raw_path": "raw/celestrak/orbites",
       "detail_index": "api-celestrak",
       "runs_index": "api-celestrak-runs",
       "panels": [
@@ -84,7 +84,7 @@
     {
       "id": "vizier",
       "title": "VizieR — Hipparcos (étoiles)",
-      "raw_path": "raw/vizier",
+      "raw_path": "raw/vizier/etoiles",
       "detail_index": "api-vizier",
       "runs_index": "api-vizier-runs",
       "panels": [
@@ -96,7 +96,7 @@
     {
       "id": "jpl",
       "title": "JPL — Éphéméride DE421",
-      "raw_path": "raw/jpl",
+      "raw_path": "raw/jpl/ephemerides",
       "detail_index": "api-jpl",
       "runs_index": "api-jpl-runs",
       "panels": [

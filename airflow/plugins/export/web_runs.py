@@ -2,7 +2,7 @@
 Export des runs Beacon pour le site web.
 
 Lecture  : usage/beacon/cells_hourly, usage/arcep/cells_coverage, usage/ml/arcep_operateurs,
-           formatted/celestrak, formatted/vigilance, formatted/ign (Delta, HDFS) ; contrôles qualité (Elasticsearch)
+           formatted/celestrak/orbites, formatted/vigilance/cartes, formatted/ign/altimetrie (Delta, HDFS) ; contrôles qualité (Elasticsearch)
 Écriture : usage/web/runs/<run>.json, lu par le service « web » (http://localhost:8088)
 
 Dans le DAG : tâche export_site, à la fin de chaque run.
@@ -77,7 +77,7 @@ def ml_block(spark, run: str) -> tuple[dict, dict]:
 
 def horizons(spark, run: str) -> dict:
     """→ {cell_id: hauteur de l'horizon en degrés dans 36 directions (0° = nord)}, relief IGN jusqu'à 20 km."""
-    df = at_or_before(spark, "formatted/ign", run)
+    df = at_or_before(spark, "formatted/ign/altimetrie", run)
     if df is None:
         return {}
     return {r["cell_id"]: [round(v) for v in horizon_mask(r["center_z"], r["profiles"])]
@@ -126,13 +126,13 @@ def build(spark, run: str) -> dict:
             walk.get(cid), relief.get(cid)] for cid, c in cells.items()]
 
     sats = []
-    df = at_or_before(spark, "formatted/celestrak", run)
+    df = at_or_before(spark, "formatted/celestrak/orbites", run)
     if df is not None:
         sats = [[r["object_name"], r["group"], r["orbit"], r["mean_motion"], r["eccentricity"], r["inclination"],
                  r["ra_of_asc_node"], r["arg_of_pericenter"], r["mean_anomaly"], r["epoch"]]
                 for r in df.collect() if " R/B" not in r["object_name"] and " DEB" not in r["object_name"]]
     vigilance = {}
-    df = at_or_before(spark, "formatted/vigilance", run)
+    df = at_or_before(spark, "formatted/vigilance/cartes", run)
     if df is not None:
         vigilance = {r["domain_id"]: r["m"] for r in
                      df.where((F.col("echeance") == "J") & (F.length("domain_id") <= 2))

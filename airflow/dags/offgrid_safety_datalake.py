@@ -1,7 +1,7 @@
 """
 DAG Beacon — Off-Grid Safety : ingestion des sources → datalake local → HDFS → format/usage → Kibana.
 
-Convention : raw/<api>/<timestamp du run>/ (timestamp = logical_date Airflow, ex. 20261216T053000Z),
+Convention : raw/<api>/<entité>/<timestamp du run>/ (timestamp = logical_date Airflow, ex. 20261216T053000Z),
 identique pour toutes les tâches d'un même run.
 
 Ordre :
@@ -88,7 +88,7 @@ def run_moment(ctx=None) -> datetime:
 
 
 def pipeline_timestamp() -> str:
-    """Timestamp de déclenchement du run Airflow → dossier raw/<api>/<ts>/."""
+    """Timestamp de déclenchement du run Airflow → dossier raw/<api>/<entité>/<ts>/."""
     return run_moment().strftime("%Y%m%dT%H%M%SZ")
 
 
@@ -134,7 +134,7 @@ def offgrid_safety_datalake():
     # ------------------------------------------------------------------ réseau mobile
     @task(execution_timeout=timedelta(minutes=30))
     def ingestion_anfr_antennes():
-        # France entière, 2G/3G/4G/5G (~800 000 lignes, ~3 min) — raw/anfr/<timestamp>/
+        # France entière, 2G/3G/4G/5G (~800 000 lignes, ~3 min) — raw/anfr/antennes/<timestamp>/
         with local_datalake():
             return run_anfr_antennes(pipeline_ts=pipeline_timestamp())
 
@@ -190,7 +190,7 @@ def offgrid_safety_datalake():
     @task(execution_timeout=timedelta(hours=1))
     def transfer_to_hdfs(_ingestions: list):
         # Fan-in : attend la liste des ingestions (parallèles), puis pousse vers HDFS
-        return run_transfer_hdfs()
+        return run_transfer_hdfs(keep_run=pipeline_timestamp())
 
     # --- Formatage raw → Delta (parallèle après HDFS) ---
     @task(pool="spark")

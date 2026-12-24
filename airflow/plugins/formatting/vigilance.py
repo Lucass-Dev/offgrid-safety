@@ -1,5 +1,5 @@
 """
-Formatage Vigilance Météo-France : carte.json → Delta formatted/vigilance.
+Formatage Vigilance Météo-France : carte.json → Delta formatted/vigilance/cartes.
 
 1 ligne / (échéance, département|domaine).
 """
@@ -12,6 +12,7 @@ from pyspark.sql import functions as F
 
 from formatting.common import LAYER_FMT, LAYER_RAW, now_iso, resolve_raw_ts, write_delta
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_vigilance")
 API = "vigilance"
@@ -59,8 +60,8 @@ def run(
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
     ts = resolve_raw_ts(API, ingest_ts)
-    src = f"{root}/{LAYER_RAW}/{API}/{ts}"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_RAW}/{table(API)}/{ts}"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
     path = f"{src}/carte.json"
 
     own_spark = spark is None

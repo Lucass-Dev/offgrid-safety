@@ -1,7 +1,7 @@
 """
 Combination (usage) — altimétrie IGN seule.
 
-Lecture  : hdfs://…/datalake/formatted/ign  (partition ingest_ts)
+Lecture  : hdfs://…/datalake/formatted/ign/altimetrie  (partition ingest_ts)
 Écriture : hdfs://…/datalake/usage/ign/relief (partition ingest_ts, overwrite idempotent)
 
 À partir des profiles 36×9 (azimut × distance), calcule des KPI de relief
@@ -17,6 +17,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("combine_ign_relief")
 
@@ -87,7 +88,7 @@ def run(
     datalake_uri: str | None = None,
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
-    src = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_FMT}/{table(API)}"
     dest = f"{root}/{LAYER_USAGE}/{API}/{ENTITY}"
 
     own_spark = spark is None

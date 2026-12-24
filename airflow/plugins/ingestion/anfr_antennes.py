@@ -11,8 +11,8 @@ API (sans clé) : https://data.anfr.fr/d4c/api/records/2.0/
 Jeu "Données sur les réseaux mobiles", mis à jour chaque semaine, Licence Ouverte Etalab 2.0.
 
 Écrit :
-    raw/anfr/<timestamp_pipeline>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
-    raw/anfr/<timestamp_pipeline>/_manifest.json
+    raw/anfr/antennes/<timestamp_pipeline>/<generation>.jsonl.gz   (1 enregistrement brut par ligne, tous statuts)
+    raw/anfr/antennes/<timestamp_pipeline>/_manifest.json
 
 Script autonome. Stockage local : LOCAL_DATALAKE (défaut ./datalake). Le push HDFS est géré à part (transfer_hdfs).
 
@@ -120,8 +120,8 @@ FR_BBOX = (-5.3, 41.2, 9.7, 51.2)
 PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus bas
 TIMEOUT_S = 300
 MAX_RETRIES = 4
-LAYER, API = "raw", "anfr"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "anfr", "antennes"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -309,7 +309,7 @@ def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | No
     ts = pipeline_timestamp(pipeline_ts)
     run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     if store.exists(manifest_key) and not force:
