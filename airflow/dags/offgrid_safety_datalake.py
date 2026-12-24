@@ -19,7 +19,8 @@ Ordre :
             ──> index_* (formatted → api-<api> pour chaque API)
             ──> index_manifests (toutes les APIs → api-*-runs)
             ──> quality_report (contrôles formatted + usage → data-quality)
-            ──> pipeline_metrics (tâches, run, HDFS, ES → pipeline-metrics ; tourne même en cas d'échec)
+            ──> pipeline_metrics (tâches, run, HDFS, ES → pipeline-metrics ; tourne même en cas d'échec,
+                puis met le run en échec si une tâche n'a pas abouti)
 
 Alerting : toute relance, tout échec de tâche et tout run en échec → index pipeline-alerts
 (dashboard « Alertes du pipeline ») + webhook optionnel ALERT_WEBHOOK_URL.
@@ -37,6 +38,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from airflow.sdk import dag, get_current_context, task
+from airflow.sdk.exceptions import AirflowFailException
 from airflow.timetables.trigger import CronTriggerTimetable
 
 from combination.arcep_cells import run as run_combine_arcep_cells
@@ -309,9 +311,15 @@ def offgrid_safety_datalake():
     def pipeline_metrics(_done: list):
         # Bonus monitoring : état / durée de chaque tâche, du run, de HDFS et d'ES → pipeline-metrics
         ctx = get_current_context()
-        return run_pipeline_metrics(
+        result = run_pipeline_metrics(
             ingest_ts=pipeline_timestamp(), run_id=ctx["run_id"], logical_date=run_moment(ctx)
         )
+        # Airflow juge le run sur sa dernière tâche : sans cette erreur, un run incomplet serait « success »
+        if result["tasks_failed"]:
+            raise AirflowFailException(
+                f"run incomplet : {result['tasks_failed']} tâche(s) en échec ou bloquée(s) en amont (métriques enregistrées)"
+            )
+        return result
 
     # --- Ingestions en parallèle (sauf Open-Meteo qui a besoin d'ANFR) ---
     anfr = ingestion_anfr_antennes()

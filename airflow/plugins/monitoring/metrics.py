@@ -35,7 +35,9 @@ STAGES = [
     ("transfer_", "2-stockage HDFS"),
     ("format_", "3-formatage"),
     ("combine_", "4-combinaison"),
+    ("ml_", "4-combinaison"),
     ("index_", "5-indexation"),
+    ("export_", "5-indexation"),
     ("quality_", "6-qualité"),
     ("pipeline_", "7-monitoring"),
 ]
