@@ -1,5 +1,5 @@
 """
-Formatage ARCEP : inventaire des GeoPackage .7z → Delta formatted/arcep.
+Formatage ARCEP : inventaire des GeoPackage .7z → Delta formatted/arcep/couverture.
 
 Les .gpkg.7z restent en raw (binaire) ; la couche formatted expose 1 ligne / fichier
 (opérateur, produit, trimestre, taille) pour datavis / jointures ultérieures.
@@ -16,6 +16,7 @@ from pyspark.sql.types import LongType, StringType, StructField, StructType
 from formatting.common import LAYER_FMT, LAYER_RAW, now_iso, resolve_raw_ts, write_delta
 from ingestion.transfer_hdfs import DEFAULT_HDFS_BASE, hdfs_client
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_arcep")
 API = "arcep"
@@ -45,8 +46,8 @@ def run(
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
     ts = resolve_raw_ts(API, ingest_ts)
     base = os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE).rstrip("/")
-    manifest_key = f"{base}/{LAYER_RAW}/{API}/{ts}/_manifest.json"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    manifest_key = f"{base}/{LAYER_RAW}/{table(API)}/{ts}/_manifest.json"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
 
     client = hdfs_client()
     with client.read(manifest_key) as reader:

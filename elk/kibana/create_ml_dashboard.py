@@ -47,7 +47,7 @@ est affichée pour mesurer l'optimisme d'une évaluation naïve. Les prédiction
 (jamais vues à l'entraînement).
 
 **Où marcher** : le modèle est appliqué aux 144 points IGN à 0,5 – 3 km autour de chaque cellule (relief recalculé
-depuis chaque point) ; temps de marche = 4 km/h + 300 m de montée à l'heure. **Évaluation** avec les vraies données
+depuis chaque point) ; temps de marche = 4 km/h + 300 m de montée à l'heure. **Évaluation** avec la couverture déclarée
 ARCEP : depuis chaque cellule, la méthode désigne une cellule voisine (≤ 5 km) et un opérateur ; succès si l'ARCEP
 y déclare la 4G. Comparé à « aller vers l'antenne la plus proche », « monter au voisin le plus haut » et au hasard."""
 
@@ -293,7 +293,7 @@ def main() -> None:
         "vega", [], params={"spec": json.dumps(walk_map())})
     p = grouped("Taux de succès")
     p["valueAxes"][0]["scale"] = {"type": "linear", "mode": "normal", "setYExtents": True, "min": 0, "max": 1}
-    vis(DV_METRICS, "ml-bar-walk", "Conseil de déplacement — succès réel (ARCEP, voisins ≤ 5 km)", "histogram",
+    vis(DV_METRICS, "ml-bar-walk", "Conseil de déplacement — succès selon l'ARCEP (voisins ≤ 5 km)", "histogram",
         [metric("1", "max", "value", "Succès"),
          terms("2", "model", 10, "segment", order_by="1", label="Méthode"),
          terms("3", "metric", 2, "group", order_by="_key", label="Cas")],

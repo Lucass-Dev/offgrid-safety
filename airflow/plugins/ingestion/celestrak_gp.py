@@ -17,8 +17,8 @@ SOURCE (sans clé) : https://celestrak.org/NORAD/elements/gp.php?GROUP=<groupe>&
     groupe plus d'une fois toutes les 2 h. Un 403 = adresse bloquée pour abus -> on N'INSISTE PAS.
 
 ÉCRIT (réponses brutes) :
-    raw/celestrak/<timestamp_pipeline>/<groupe>.json
-    raw/celestrak/<timestamp_pipeline>/_manifest.json       écrit en DERNIER
+    raw/celestrak/orbites/<timestamp_pipeline>/<groupe>.json
+    raw/celestrak/orbites/<timestamp_pipeline>/_manifest.json       écrit en DERNIER
 
 GARANTIES : 1 requête par groupe et par run ; si le run précédent date de moins de 2 h, rien n'est
 retéléchargé (règle CelesTrak) ; reprise groupe par groupe ; pas de
@@ -139,9 +139,9 @@ MAX_MEDIAN_AGE_DAYS = 7          # orbites plus vieilles = prévisions de passag
 PAUSE_BETWEEN_S = 2              # politesse entre deux groupes
 TIMEOUT_S = (10, 60)
 MAX_RETRIES = 3                  # seulement sur réseau / 5xx ; jamais sur 403 / 404
-LAYER, API = "raw", "celestrak"
+LAYER, API, ENTITY = "raw", "celestrak", "orbites"
 MIN_INTERVAL_S = 2 * 3600       # règle CelesTrak : pas plus d'un téléchargement par groupe toutes les 2 h
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -296,7 +296,7 @@ def check(sats: list[dict], name: str, now: datetime) -> dict:
 # =========================================================================== run
 def recent_ingestion(store: Storage, now: datetime, ts: str) -> str | None:
     """Manifeste d'un run précédent terminé il y a moins de 2 h (règle anti-abus de CelesTrak)."""
-    base = f"{LAYER}/{API}"
+    base = f"{LAYER}/{API}/{ENTITY}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if d != ts and TS_RE.match(d) and store.exists(key):
@@ -314,7 +314,7 @@ def run(run_date: date | None = None, groups: list[str] | None = None, force: bo
     run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     groups = groups or list(GROUPS)
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     log.info("[1/3] %s | %d groupes : %s", run_date, len(groups), ", ".join(groups))
@@ -386,7 +386,7 @@ def probe() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Ingestion CelesTrak (satellites d'urgence) -> raw/celestrak/gp/")
+    ap = argparse.ArgumentParser(description="Ingestion CelesTrak (satellites d'urgence) -> raw/celestrak/orbites/")
     ap.add_argument("--probe", action="store_true", help="1 requête de test, n'écrit rien")
     ap.add_argument("--groups", nargs="+", choices=list(GROUPS), help="défaut : tous")
     ap.add_argument("--date", type=date.fromisoformat, help="partition (les orbites sont toujours les actuelles)")

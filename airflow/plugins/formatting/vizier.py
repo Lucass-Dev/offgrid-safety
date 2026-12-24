@@ -1,5 +1,5 @@
 """
-Formatage VizieR Hipparcos : stars.json (TAP) ou stars.tsv → Delta formatted/vizier.
+Formatage VizieR Hipparcos : stars.json (TAP) ou stars.tsv → Delta formatted/vizier/etoiles.
 
 1 ligne / étoile. Réponse TAP brute = {metadata, data}.
 """
@@ -23,6 +23,7 @@ from formatting.common import (
 )
 from ingestion.transfer_hdfs import hdfs_client
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_vizier")
 API = "vizier"
@@ -140,8 +141,8 @@ def run(
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
     ts = resolve_raw_ts(API, ingest_ts)
-    src = f"{root}/{LAYER_RAW}/{API}/{ts}"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_RAW}/{table(API)}/{ts}"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
 
     own_spark = spark is None
     spark = spark or build_spark(app_name="format-vizier")

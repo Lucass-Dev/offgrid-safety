@@ -2,9 +2,9 @@
 Ingestion Vigilance Météo-France (métropole) -> couche raw du data lake.
 
 Écrit :
-    raw/vigilance/<timestamp_pipeline>/carte.json      produit "carte" (CDP_CARTE_EXTERNE)
-    raw/vigilance/<timestamp_pipeline>/textes.json     produit "textes" (optionnel, souvent absent)
-    raw/vigilance/<timestamp_pipeline>/_manifest.json  source, heure du produit, contrôles
+    raw/vigilance/cartes/<timestamp_pipeline>/carte.json      produit "carte" (CDP_CARTE_EXTERNE)
+    raw/vigilance/cartes/<timestamp_pipeline>/textes.json     produit "textes" (optionnel, souvent absent)
+    raw/vigilance/cartes/<timestamp_pipeline>/_manifest.json  source, heure du produit, contrôles
 
 Deux sources, même format JSON :
   1. API temps réel (jour J, nécessite un compte portail-api.meteofrance.fr)
@@ -212,8 +212,8 @@ CARTE_FILE = "CDP_CARTE_EXTERNE.json"
 TEXTES_FILE = "CDP_TEXTES_VIGILANCE.json"
 MIN_DEPARTMENTS = 90           # la carte métropole couvre 96 départements (+ littoraux)
 TIMEOUT_S = 60
-LAYER, API = "raw", "vigilance"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "vigilance", "cartes"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -333,7 +333,7 @@ def run(run_date: date | None = None, source: str = "auto", force: bool = False,
         raise ValueError(f"pas de données de Vigilance publiques avant le {ARCHIVE_START}")
 
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     if store.exists(manifest_key) and not force:
         log.info("déjà ingéré (%s) : rien à faire", store.uri(manifest_key))

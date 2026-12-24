@@ -15,8 +15,8 @@ SOURCE (sans clé) — même catalogue, serveurs essayés dans l'ordre :
     Licence CC BY-NC 3.0 IGO — mention obligatoire « Credit: ESA ».
 
 ÉCRIT :
-    raw/vizier/<timestamp_pipeline>/stars.json (ou stars.tsv si un miroir ASU a répondu)
-    raw/vizier/<timestamp_pipeline>/_manifest.json      écrit en DERNIER
+    raw/vizier/etoiles/<timestamp_pipeline>/stars.json (ou stars.tsv si un miroir ASU a répondu)
+    raw/vizier/etoiles/<timestamp_pipeline>/_manifest.json      écrit en DERNIER
 
 DONNÉE DE RÉFÉRENCE : le catalogue ne change pas. Si une ingestion complète avec la même requête
 existe déjà (n'importe quel run précédent), le run ne refait rien (0 appel) ; --force pour réingérer.
@@ -178,8 +178,8 @@ NAV_STARS = {
 POLARIS = 11767
 TIMEOUT_S = (10, 120)      # 10 s pour se connecter (injoignable -> serveur suivant), 120 s pour répondre
 MAX_RETRIES = 2            # par serveur
-LAYER, API = "raw", "vizier"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "vizier", "etoiles"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -432,7 +432,7 @@ def query_fingerprint(vmag: float) -> str:
 
 def existing_reference(store: Storage, fp: str) -> str | None:
     """Ingestion complète déjà présente avec la même requête (n'importe quelle date)."""
-    base = f"{LAYER}/{API}"
+    base = f"{LAYER}/{API}/{ENTITY}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if store.exists(key) and store.get_json(key).get("query_fingerprint") == fp:
@@ -447,7 +447,7 @@ def run(run_date: date | None = None, vmag: float = DEFAULT_VMAG, force: bool = 
     ts = pipeline_timestamp(pipeline_ts)
     run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     fp = query_fingerprint(vmag)
 
@@ -505,7 +505,7 @@ def probe() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Ingestion Hipparcos (VizieR) -> raw/vizier/hipparcos_bright_stars/")
+    ap = argparse.ArgumentParser(description="Ingestion Hipparcos (VizieR) -> raw/vizier/etoiles/")
     ap.add_argument("--probe", action="store_true", help="1 petite requête, n'écrit rien")
     ap.add_argument("--vmag", type=float, default=DEFAULT_VMAG, help=f"magnitude limite (défaut {DEFAULT_VMAG})")
     ap.add_argument("--date", type=date.fromisoformat)

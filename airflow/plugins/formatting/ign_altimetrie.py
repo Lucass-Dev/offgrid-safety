@@ -1,8 +1,8 @@
 """
-Formatage IGN altimétrie : raw batch_*.json.gz → table Delta formatted/ign.
+Formatage IGN altimétrie : raw batch_*.json.gz → table Delta formatted/ign/altimetrie.
 
-Lecture  : hdfs://…/datalake/raw/ign/<ingest_ts>/batch_*.json.gz
-Écriture : hdfs://…/datalake/formatted/ign (partition ingest_ts, overwrite idempotent)
+Lecture  : hdfs://…/datalake/raw/ign/altimetrie/<ingest_ts>/batch_*.json.gz
+Écriture : hdfs://…/datalake/formatted/ign/altimetrie (partition ingest_ts, overwrite idempotent)
 
 Chaque fichier raw est un objet JSON (multiline) avec cells[] ; on explose 1 ligne / cellule.
 """
@@ -15,6 +15,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_ign")
 
@@ -61,8 +62,8 @@ def run(
     datalake_uri: str | None = None,
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
-    src = f"{root}/{LAYER_RAW}/{API}/{ingest_ts}"
-    dest = f"{root}/{LAYER_FMT}/{API}"
+    src = f"{root}/{LAYER_RAW}/{table(API)}/{ingest_ts}"
+    dest = f"{root}/{LAYER_FMT}/{table(API)}"
     pattern = f"{src}/batch_*.json.gz"
 
     own_spark = spark is None

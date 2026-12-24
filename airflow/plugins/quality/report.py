@@ -364,14 +364,14 @@ def q_arcep_cells(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
 
 
 SOURCES: list[tuple[str, str, Callable]] = [
-    ("anfr", "formatted/anfr", q_anfr),
-    ("openmeteo", "formatted/openmeteo", q_openmeteo),
-    ("vigilance", "formatted/vigilance", q_vigilance),
-    ("arcep", "formatted/arcep", q_arcep),
-    ("celestrak", "formatted/celestrak", q_celestrak),
-    ("vizier", "formatted/vizier", q_vizier),
-    ("jpl", "formatted/jpl", q_jpl),
-    ("ign", "formatted/ign", q_ign),
+    ("anfr", "formatted/anfr/antennes", q_anfr),
+    ("openmeteo", "formatted/openmeteo/previsions", q_openmeteo),
+    ("vigilance", "formatted/vigilance/cartes", q_vigilance),
+    ("arcep", "formatted/arcep/couverture", q_arcep),
+    ("celestrak", "formatted/celestrak/orbites", q_celestrak),
+    ("vizier", "formatted/vizier/etoiles", q_vizier),
+    ("jpl", "formatted/jpl/ephemerides", q_jpl),
+    ("ign", "formatted/ign/altimetrie", q_ign),
     ("beacon", "usage/beacon/cells_hourly", q_beacon),
     ("ign_relief", "usage/ign/relief", q_ign_relief),
     ("arcep_cells", "usage/arcep/cells_coverage", q_arcep_cells),

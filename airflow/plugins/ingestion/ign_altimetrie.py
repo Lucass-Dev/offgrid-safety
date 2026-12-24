@@ -6,8 +6,8 @@ pour calculer ensuite le MASQUE D'HORIZON : la hauteur minimale (en degrés) qu'
 étoile doit dépasser dans chaque direction pour ne pas être caché par le relief.
 
 Écrit :
-    raw/ign/<timestamp_pipeline>/batch_<nnn>.json.gz
-    raw/ign/<timestamp_pipeline>/_manifest.json
+    raw/ign/altimetrie/<timestamp_pipeline>/batch_<nnn>.json.gz
+    raw/ign/altimetrie/<timestamp_pipeline>/_manifest.json
 
 Le relief ne change pas : on lance ce script UNE fois (ou quand la liste de cellules change).
 Idempotent, reprise après plantage, contrôles qualité.
@@ -133,7 +133,7 @@ MAX_RETRIES = 4
 TIMEOUT_S = 90
 EARTH_R_M = 6_371_000
 REFRACTION_K = 0.13                # réfraction atmosphérique standard
-LAYER, API = "raw", "ign"
+LAYER, API, ENTITY = "raw", "ign", "altimetrie"
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 
@@ -379,7 +379,7 @@ def run(
     ts = pipeline_ts or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     cells = cells or grid_cells()
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     chash = hash_cells(cells)
 

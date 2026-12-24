@@ -13,8 +13,8 @@ SOURCE (sans clé) — même fichier, serveurs essayés dans l'ordre :
     Domaine public (NASA/JPL).
 
 ÉCRIT (fichier tel que publié, non transformé) :
-    raw/jpl/<timestamp_pipeline>/de421.bsp
-    raw/jpl/<timestamp_pipeline>/_manifest.json     écrit en DERNIER
+    raw/jpl/ephemerides/<timestamp_pipeline>/de421.bsp
+    raw/jpl/ephemerides/<timestamp_pipeline>/_manifest.json     écrit en DERNIER
 
 DONNÉE DE RÉFÉRENCE : l'éphéméride ne change pas. Si elle est déjà ingérée (n'importe quel run précédent),
 le run du jour ne refait rien (0 téléchargement) ; --force pour réingérer.
@@ -131,8 +131,8 @@ J2000 = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)      # origine du temps de
 CHUNK = 256 * 1024
 TIMEOUT_S = (10, 120)
 MAX_RETRIES = 2
-LAYER, API = "raw", "jpl"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "jpl", "ephemerides"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -327,7 +327,7 @@ def check(data: bytes, run_date: date) -> dict:
 
 # =========================================================================== run
 def existing_reference(store: Storage) -> str | None:
-    base = f"{LAYER}/{API}"
+    base = f"{LAYER}/{API}/{ENTITY}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if store.exists(key) and store.exists(f"{base}/{d}/{FILENAME}"):
@@ -341,7 +341,7 @@ def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | No
     ts = pipeline_timestamp(pipeline_ts)
     run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
 
     log.info("[1/4] éphéméride %s (Soleil, Lune, Terre)", FILENAME)

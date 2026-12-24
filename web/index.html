@@ -569,14 +569,14 @@ window.dagInit=function(){
     ['Raw','stockage brut HDFS',[
       ['transfer_to_hdfs','Transfert vers HDFS','Pousse tous les fichiers bruts du run dans HDFS (raw/<source>/<run>), répliqués sur les deux datanodes. Attend les 8 ingestions.']]],
     ['Formatted','Spark → tables Delta',[
-      ['format_anfr_delta','Format ANFR','Lit le brut dans HDFS, nettoie et type les colonnes, écrit la table Delta formatted/anfr (une partition par run).'],
-      ['format_openmeteo_delta','Format Open-Meteo','Met les prévisions à plat (une ligne par cellule et par heure, en UTC) dans la table Delta formatted/openmeteo.'],
-      ['format_ign_delta','Format IGN','Range les profils d’altitude de chaque cellule dans la table Delta formatted/ign.'],
-      ['format_arcep_delta','Format ARCEP','Range la couverture des quatre opérateurs dans la table Delta formatted/arcep.'],
-      ['format_vigilance_delta','Format Vigilance','Une ligne par département et par phénomène dans la table Delta formatted/vigilance.'],
-      ['format_celestrak_delta','Format CelesTrak','Éléments orbitaux typés dans la table Delta formatted/celestrak.'],
-      ['format_vizier_delta','Format Hipparcos','Étoiles (position, magnitude) dans la table Delta formatted/vizier.'],
-      ['format_jpl_delta','Format JPL','Positions Soleil et Lune dans la table Delta formatted/jpl.']]],
+      ['format_anfr_delta','Format ANFR','Lit le brut dans HDFS, nettoie et type les colonnes, écrit la table Delta formatted/anfr/antennes (une partition par run).'],
+      ['format_openmeteo_delta','Format Open-Meteo','Met les prévisions à plat (une ligne par cellule et par heure, en UTC) dans la table Delta formatted/openmeteo/previsions.'],
+      ['format_ign_delta','Format IGN','Range les profils d’altitude de chaque cellule dans la table Delta formatted/ign/altimetrie.'],
+      ['format_arcep_delta','Format ARCEP','Range la couverture des quatre opérateurs dans la table Delta formatted/arcep/couverture.'],
+      ['format_vigilance_delta','Format Vigilance','Une ligne par département et par phénomène dans la table Delta formatted/vigilance/cartes.'],
+      ['format_celestrak_delta','Format CelesTrak','Éléments orbitaux typés dans la table Delta formatted/celestrak/orbites.'],
+      ['format_vizier_delta','Format Hipparcos','Étoiles (position, magnitude) dans la table Delta formatted/vizier/etoiles.'],
+      ['format_jpl_delta','Format JPL','Positions Soleil et Lune dans la table Delta formatted/jpl/ephemerides.']]],
     ['Usage','croisements et ML',[
       ['combine_ign_relief','Relief par cellule','Altitude, dénivelé et horizon de chaque cellule → usage/ign.'],
       ['combine_arcep_cells','Zones blanches × ARCEP','Chaque zone blanche est-elle vraiment sans 4G ? Croise les cellules avec la couverture déclarée par les opérateurs.'],

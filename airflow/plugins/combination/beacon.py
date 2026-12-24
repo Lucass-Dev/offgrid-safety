@@ -45,6 +45,7 @@ from pyspark.sql.types import (
 
 from ingestion.vizier_hipparcos import NAV_STARS
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("combine_beacon")
 
@@ -111,7 +112,7 @@ def latest(df: DataFrame, run_ts: str, name: str) -> DataFrame:
 
 
 def read_formatted(spark: SparkSession, root: str, api: str, run_ts: str) -> DataFrame:
-    return latest(spark.read.format("delta").load(f"{root}/{LAYER_FMT}/{api}"), run_ts, api)
+    return latest(spark.read.format("delta").load(f"{root}/{LAYER_FMT}/{table(api)}"), run_ts, api)
 
 
 # ------------------------------------------------------------------ cellules x heures (Open-Meteo)
@@ -263,8 +264,8 @@ BODY_SCHEMA = StructType(
 
 
 def find_ephemeris(run_ts: str) -> str:
-    """de421.bsp : datalake local du conteneur, sinon téléchargé depuis HDFS raw/jpl/<ts>/."""
-    local = Path(os.getenv("LOCAL_DATALAKE", "datalake")) / LAYER_RAW / "jpl"
+    """de421.bsp : datalake local du conteneur, sinon téléchargé depuis HDFS raw/jpl/ephemerides/<ts>/."""
+    local = Path(os.getenv("LOCAL_DATALAKE", "datalake")) / LAYER_RAW / "jpl" / "ephemerides"
     cands = sorted(local.glob("*/de421.bsp")) if local.is_dir() else []
     if cands:
         return str(cands[-1])
@@ -274,7 +275,7 @@ def find_ephemeris(run_ts: str) -> str:
 
     base = os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE).rstrip("/")
     client = hdfs_client()
-    parent = f"{base}/{LAYER_RAW}/jpl"
+    parent = f"{base}/{LAYER_RAW}/jpl/ephemerides"
     dirs = sorted(d for d in client.list(parent) if TS_RE.match(d))
     dirs = [d for d in dirs if d <= run_ts] or dirs
     if not dirs:
@@ -319,6 +320,9 @@ def usable_satellite(row: dict) -> bool:
     7,7 rév/j) : sans ce filtre il serait compté comme satellite GEO joignable.
     """
     name = str(row.get("object_name") or "").upper()
+    # Inmarsat 5 / GX (bande Ka) : internet à haut débit, pas de messagerie d'urgence
+    if name.startswith(("INMARSAT 5-", "INMARSAT GX")):
+        return False
     if " R/B" in name or " DEB" in name or "(DEB" in name:
         return False
     lo, hi = MEAN_MOTION_OK.get(row.get("orbit"), (0.0, 99.0))

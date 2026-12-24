@@ -13,7 +13,7 @@ PRÉCISION — mode hybride (défaut), 2 requêtes par lot :
   jusqu'à ~12 km sur les côtes).
 
 CELLULES — par défaut, calculées à partir des antennes ANFR déjà dans le data lake
-(raw/anfr/<dernier timestamp>/4G.jsonl.gz) : grille de 3 km sur la France, on garde
+(raw/anfr/antennes/<dernier timestamp>/4G.jsonl.gz) : grille de 3 km sur la France, on garde
 les cellules à plus de 5 km de toute antenne 4G en service (~2 000 cellules -> ~4 100 appels,
 ~8 min). Pas de fichier figé : les zones blanches suivent l'évolution du réseau.
 Il faut donc lancer anfr_antennes.py AVANT (dans le DAG : ANFR -> Open-Meteo).
@@ -22,9 +22,9 @@ Autres choix : --grid (grille France complète) ou --cells fichier.csv.
 QUOTAS gratuits (non commercial) : 600 appels/min, 5 000/h, 10 000/jour ; 1 point = 1 appel
 (<= 10 variables, <= 14 jours). Le script vise 500/min et 4 500/h et refuse un run > 9 000 appels.
 
-ÉCRIT (convention de l'équipe raw/<api>/<timestamp_pipeline>/) :
-    raw/openmeteo/<timestamp>/batch_<nnn>.json.gz   réponses brutes, par lot de 100 cellules
-    raw/openmeteo/<timestamp>/_manifest.json         écrit en DERNIER = ingestion complète
+ÉCRIT (convention de l'équipe raw/<api>/<entité>/<timestamp_pipeline>/) :
+    raw/openmeteo/previsions/<timestamp>/batch_<nnn>.json.gz   réponses brutes, par lot de 100 cellules
+    raw/openmeteo/previsions/<timestamp>/_manifest.json         écrit en DERNIER = ingestion complète
 
 GARANTIES : idempotent (même run + mêmes cellules + mêmes réglages = 0 appel), reprise après
 plantage (les lots déjà écrits sont gardés), date passée -> API d'archive (backfill), contrôles
@@ -173,14 +173,14 @@ MAX_SNAP_KM = 50.0                # au-delà : point renvoyé aberrant -> erreur
 DEFAULT_STEP_KM = 12.0            # --grid en hybride : 4 031 points = 8 062 appels < quota
 
 # Zones blanches calculées depuis l'ANFR
-ANFR_PREFIX = "raw/anfr"
+ANFR_PREFIX = "raw/anfr/antennes"
 ANFR_FILE = "4G.jsonl.gz"
 ANFR_ACTIVE = {"En service", "Techniquement opérationnel"}
 ZONE_STEP_KM = 3.0                # maille des cellules
 ZONE_MIN_DIST_KM = 5.0            # zone blanche = plus de 5 km de toute antenne 4G en service
 ZONE_MAX_SEARCH_KM = 40.0         # distance max calculée (au-delà : notée 40)
-LAYER, API = "raw", "openmeteo"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "openmeteo", "previsions"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 USER_AGENT = "offgrid-safety-datalake (ISEP student project)"
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -621,7 +621,7 @@ def run(run_date: date | None = None, cells: list[Cell] | None = None, force: bo
     url = ARCHIVE_URL if historical else FORECAST_URL
     total_calls = sum(call_weight(len(cells), len(s["vars"]), historical) for s in sources)
 
-    prefix = f"{LAYER}/{API}/{ts}"
+    prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
     manifest_key = f"{prefix}/_manifest.json"
     run_fp = fingerprint(cells_fingerprint(cells), mode, CELL_SELECTION, json.dumps(sources), historical)
 
@@ -738,7 +738,7 @@ def probe(mode: str = DEFAULT_MODE) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Ingestion Open-Meteo -> raw/openmeteo/forecast/")
+    ap = argparse.ArgumentParser(description="Ingestion Open-Meteo -> raw/openmeteo/previsions/")
     ap.add_argument("--probe", action="store_true", help="1 requête de test, n'écrit rien")
     ap.add_argument("--date", type=date.fromisoformat, help="date du run (défaut : aujourd'hui UTC)")
     ap.add_argument("--cells", help="CSV cell_id,lat,lon (défaut : zones blanches calculées depuis l'ANFR)")

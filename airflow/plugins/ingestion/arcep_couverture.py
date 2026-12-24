@@ -15,8 +15,8 @@ SOURCE (sans clé, stockage objet public OVH, API S3) :
     Licence Ouverte Etalab 2.0 — « Source : Arcep ».
 
 ÉCRIT (fichiers tels que publiés : la couche raw ne transforme rien) :
-    raw/arcep/<timestamp_pipeline>/<techno>_<usage>/<fichier>.gpkg.7z
-    raw/arcep/<timestamp_pipeline>/_manifest.json      écrit en DERNIER (trimestres sources indiqués dedans)
+    raw/arcep/couverture/<timestamp_pipeline>/<techno>_<usage>/<fichier>.gpkg.7z
+    raw/arcep/couverture/<timestamp_pipeline>/_manifest.json      écrit en DERNIER (trimestres sources indiqués dedans)
 
 GARANTIES : dernier trimestre trouvé automatiquement pour chaque produit ; si un run précédent a déjà
 ingéré exactement ces fichiers, rien n'est retéléchargé (l'ARCEP ne publie qu'une fois par trimestre) ;
@@ -134,8 +134,8 @@ MIN_SIZE = 10 * 1024 * 1024       # un fichier métropole fait au moins 10 Mo ; 
 CHUNK = 1024 * 1024
 TIMEOUT_S = 120
 MAX_RETRIES = 4
-LAYER, API = "raw", "arcep"
-TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<timestamp>/
+LAYER, API, ENTITY = "raw", "arcep", "couverture"
+TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
 
 def pipeline_timestamp(pipeline_ts: str | None = None) -> str:
@@ -358,7 +358,7 @@ def download(s: requests.Session, f: dict, tmp: Path, done_before: int, total: i
 # =========================================================================== run
 def previous_ingestion(store: Storage, source_keys: list[str], ts: str) -> str | None:
     """Manifeste d'un run précédent contenant exactement les mêmes fichiers ARCEP (même trimestre)."""
-    base = f"{LAYER}/{API}"
+    base = f"{LAYER}/{API}/{ENTITY}"
     for d in reversed(store.list_dirs(base)):
         key = f"{base}/{d}/_manifest.json"
         if d != ts and TS_RE.match(d) and store.exists(key):
@@ -380,7 +380,7 @@ def run(run_date: date | None = None, products: list[str] | None = None, operato
         s.headers.update(UA)
         log.info("[1/4] recherche du dernier trimestre publié (%s)", ", ".join(products))
         chosen = select(s, products, operators, quarter)
-        prefix = f"{LAYER}/{API}/{ts}"
+        prefix = f"{LAYER}/{API}/{ENTITY}/{ts}"
         manifest_key = f"{prefix}/_manifest.json"
         files = [f for fs in chosen.values() for f in fs]
         total = sum(f["size"] for f in files)

@@ -51,13 +51,13 @@ def webhdfs(path: str, op: str, **params):
 
 
 def load_omm() -> tuple[str, list[dict]]:
-    r = webhdfs(f"{HDFS_BASE}/raw/celestrak", "LISTSTATUS")
+    r = webhdfs(f"{HDFS_BASE}/raw/celestrak/orbites", "LISTSTATUS")
     r.raise_for_status()
     runs = sorted(s["pathSuffix"] for s in r.json()["FileStatuses"]["FileStatus"] if s["type"] == "DIRECTORY")
     for run in reversed(runs):
         out = []
         for group, orbit in GROUPS.items():
-            f = webhdfs(f"{HDFS_BASE}/raw/celestrak/{run}/{group}.json", "OPEN")
+            f = webhdfs(f"{HDFS_BASE}/raw/celestrak/orbites/{run}/{group}.json", "OPEN")
             if f.status_code != 200:
                 continue
             for o in f.json():
@@ -82,6 +82,9 @@ def in_service_orbit(name: str, mean_motion) -> bool:
 
 def usable(o: dict) -> bool:
     name = str(o.get("OBJECT_NAME", "")).upper()
+    # Inmarsat 5 / GX (bande Ka) : internet à haut débit, pas de messagerie d'urgence
+    if name.startswith(("INMARSAT 5-", "INMARSAT GX")):
+        return False
     if " R/B" in name or " DEB" in name or "(DEB" in name:
         return False
     lo, hi = MEAN_MOTION_OK[o["_orbit"]]

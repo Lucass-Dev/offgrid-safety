@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pyspark.sql import DataFrame
 
 from ingestion.transfer_hdfs import DEFAULT_HDFS_BASE, hdfs_client
+from ingestion.lake_paths import table
 
 log = logging.getLogger("format_common")
 
@@ -47,14 +48,14 @@ def resolve_raw_ts(api: str, preferred_ts: str, hdfs_base: str | None = None) ->
     """
     base = (hdfs_base or os.getenv("HDFS_BASE", DEFAULT_HDFS_BASE)).rstrip("/")
     client = hdfs_client()
-    preferred = f"{base}/{LAYER_RAW}/{api}/{preferred_ts}"
+    preferred = f"{base}/{LAYER_RAW}/{table(api)}/{preferred_ts}"
     try:
         if client.status(preferred, strict=False):
             return preferred_ts
     except Exception:
         pass
 
-    parent = f"{base}/{LAYER_RAW}/{api}"
+    parent = f"{base}/{LAYER_RAW}/{table(api)}"
     try:
         dirs = [d for d in client.list(parent) if TS_RE.match(d)]
     except Exception as exc:

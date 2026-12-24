@@ -17,11 +17,11 @@ from spark.session import build_spark, hdfs_datalake_uri
 
 # table → colonnes qui identifient une ligne à l'intérieur d'un run (None : comptage seul)
 TABLES = {
-    "formatted/anfr": None,
-    "formatted/openmeteo": ["cell_id"],
-    "formatted/ign": ["cell_id"],
-    "formatted/vigilance": None,
-    "formatted/celestrak": None,
+    "formatted/anfr/antennes": None,
+    "formatted/openmeteo/previsions": ["cell_id"],
+    "formatted/ign/altimetrie": ["cell_id"],
+    "formatted/vigilance/cartes": None,
+    "formatted/celestrak/orbites": None,
     "usage/ign/relief": ["cell_id"],
     "usage/arcep/cells_coverage": ["cell_id"],
     "usage/beacon/cells_hourly": ["cell_id", "ts_utc"],

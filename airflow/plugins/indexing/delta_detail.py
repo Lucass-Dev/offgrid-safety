@@ -1,5 +1,5 @@
 """
-Helper : lit une partition Delta formatted/<api> → bulk Elasticsearch api-<api>.
+Helper : lit une partition Delta formatted/<api>/<entité> → bulk Elasticsearch api-<api>.
 
 Gère le cas où le format a écrit une autre partition que le pipeline_ts
 (données de référence réutilisées).
@@ -16,6 +16,7 @@ from pyspark.sql import functions as F
 
 from indexing.es_client import bulk_index, ensure_data_view, es_url, http_json
 from spark.session import build_spark, hdfs_datalake_uri
+from ingestion.lake_paths import table
 
 log = logging.getLogger("index_delta_detail")
 
@@ -68,7 +69,7 @@ def index_formatted(
     es = es_url()
     index = f"api-{api}"
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
-    src = f"{root}/{LAYER_FMT}/{api}"
+    src = f"{root}/{LAYER_FMT}/{table(api)}"
 
     limit = max_rows
     if limit is None:
