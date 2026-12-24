@@ -27,7 +27,13 @@ services:
       # Exposition usage → Elasticsearch / Kibana
       - ELASTICSEARCH_URL=http://elasticsearch:9200
       - KIBANA_URL=http://kibana:5601
+      # Facultatif (fichier .env) : vide = archive publique data.gouv, alertes dans Kibana seulement
+      - METEOFRANCE_API_KEY=${METEOFRANCE_API_KEY:-}
+      - METEOFRANCE_APPLICATION_ID=${METEOFRANCE_APPLICATION_ID:-}
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
     volumes:
+      # Fichiers bruts gardés si le conteneur est recréé (évite de retélécharger l'ARCEP, ~2 Go)
+      - airflow_datalake:/opt/airflow/datalake
       # Hot-reload code sans rebuild (DAG + plugins)
       - ./airflow/dags:/opt/airflow/dags
       - ./airflow/plugins:/opt/airflow/plugins
@@ -233,6 +239,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  airflow_datalake:
   elasticsearch_data:
   hdfs_name:
   hdfs_data1:
