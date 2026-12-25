@@ -1,0 +1,2 @@
+*.sh text eol=lf
+hadoop/config text eol=lf
