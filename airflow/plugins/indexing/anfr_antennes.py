@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
+from indexing.delta_detail import resolve_partition_ts
 from indexing.es_client import bulk_index, ensure_data_view, es_url, http_json
 from spark.session import build_spark, hdfs_datalake_uri
 from ingestion.lake_paths import table
@@ -73,12 +74,10 @@ def run(
     own_spark = spark is None
     spark = spark or build_spark(app_name="index-anfr")
     try:
+        base = spark.read.format("delta").load(src)
+        ingest_ts = resolve_partition_ts(base, ingest_ts)     # ANFR en panne : dernier relevé complet
         log.info("lecture Delta %s (ingest_ts=%s, max_rows=%s)", src, ingest_ts, limit)
-        df = (
-            spark.read.format("delta")
-            .load(src)
-            .where(F.col("ingest_ts") == ingest_ts)
-        )
+        df = base.where(F.col("ingest_ts") == ingest_ts)
         if df.limit(1).count() == 0:
             raise RuntimeError(f"index ANFR : aucune ligne formatted pour {ingest_ts}")
 

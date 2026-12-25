@@ -13,6 +13,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from spark.session import build_spark, hdfs_datalake_uri
+from formatting.common import resolve_raw_ts
 from ingestion.lake_paths import table
 
 log = logging.getLogger("format_anfr")
@@ -100,6 +101,7 @@ def run(
     datalake_uri: str | None = None,
 ) -> dict:
     root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
+    ingest_ts = resolve_raw_ts(API, ingest_ts)       # ANFR en panne : dernier relevé complet
     src = f"{root}/{LAYER_RAW}/{table(API)}/{ingest_ts}"
     dest = f"{root}/{LAYER_FMT}/{table(API)}"
     pattern = f"{src}/*.jsonl.gz"
