@@ -1,19 +1,18 @@
 """
 Rapport qualité des données (bonus « Data quality ») → Elasticsearch data-quality.
 
-Une tâche en fin de DAG relit les couches formatted (8 sources) et usage (Beacon, relief IGN)
-dans HDFS / Delta, applique des règles par source et indexe 1 document par contrôle :
+Deux tâches :
+    quality_gate    entre formatted et usage : contrôle les 8 sources ; si un contrôle bloquant (BLOCKING)
+                    échoue, le run s'arrête avant les croisements et le résultat n'est pas publié ;
+    quality_report  en fin de DAG : relit formatted (8 sources) et usage (Beacon, relief IGN, ARCEP).
 
+Chaque contrôle donne 1 document :
     source, couche, contrôle, valeur mesurée, seuils, statut ok / warn / fail, message
-
     _id = <run>:<source>:<contrôle>   → relancer le même run écrase le rapport (idempotent)
 
-Les ingestions bloquent déjà sur les erreurs graves (lot vide, champ manquant, altitude
-impossible…) ; ce rapport rend la qualité VISIBLE et COMPARABLE entre sources et entre runs
-(dashboard Kibana « Offgrid Safety — Qualité des données »).
-
-Par défaut la tâche ne casse pas le DAG ; QUALITY_FAIL_ON_ERROR=true la fait échouer
-dès qu'un contrôle est en « fail ».
+Les ingestions bloquent aussi sur les erreurs graves (lot vide, champ manquant, altitude impossible…).
+Le rapport final ne casse pas le DAG ; QUALITY_FAIL_ON_ERROR=true le fait échouer dès qu'un contrôle
+est en « fail ».
 """
 from __future__ import annotations
 
@@ -193,11 +192,13 @@ def q_vigilance(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
 
 def q_arcep(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
     s, L = "arcep", "formatted"
+    # 4G data trimestrielle, 2G3G voix semestrielle : deux trimestres différents sont normaux ENTRE produits,
+    # mais les quatre opérateurs d'un même produit doivent être comparés au même trimestre
+    per_product = [r["q"] for r in df.groupBy("product").agg(F.countDistinct("quarter").alias("q")).collect()]
     a = df.agg(
         F.count("*").alias("n"),
         F.countDistinct("operator").alias("ops"),
         F.countDistinct("product").alias("prods"),
-        F.countDistinct("quarter").alias("quarters"),
         F.sum((F.col("size_bytes") <= 0).cast("int")).alias("empty"),
         F.sum("size_bytes").alias("bytes"),
     ).first()
@@ -205,7 +206,8 @@ def q_arcep(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
         freshness(s, part, run_ts, 100, 190),
         chk(s, L, "fichiers", a["n"], ok=lambda x: x == 8, warn=lambda x: x >= 4, expect="8 (4 opérateurs x 2 produits)"),
         chk(s, L, "operateurs", a["ops"], ok=lambda x: x == 4, expect="4 (OF, SFR0, FREE, BOUY)"),
-        chk(s, L, "trimestres_distincts", a["quarters"], ok=lambda x: x == 1, expect="1 (même trimestre)"),
+        chk(s, L, "trimestres_par_produit_max", max(per_product, default=None), ok=lambda x: x == 1,
+            expect="1 (même trimestre pour les 4 opérateurs)"),
         chk(s, L, "fichiers_vides", a["empty"], ok=lambda x: x == 0, expect="0"),
         chk(s, L, "taille_go", (a["bytes"] or 0) / 1e9, ok=lambda x: x >= 1, warn=lambda x: x > 0, expect=">= 1 Go"),
     ]
@@ -215,11 +217,14 @@ def q_celestrak(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
     s, L = "celestrak", "formatted"
     run = datetime.strptime(run_ts, "%Y%m%dT%H%M%SZ")
     ep = F.to_timestamp("epoch")
+    # CelesTrak renvoie aussi des étages de fusée et des débris (« INMARSAT 2-F2 R/B(PAM-D) ») : gardés dans
+    # formatted, écartés par combine_beacon → pas une erreur de donnée
+    real = ~F.col("object_name").rlike(r"R/B|\bDEB\b")
     a = df.agg(
         F.count("*").alias("n"),
         F.countDistinct("norad_cat_id").alias("uniq"),
-        F.sum(((F.col("orbit") == "LEO") & ~F.col("mean_motion").between(11.0, 16.5)).cast("int")).alias("bad_leo"),
-        F.sum(((F.col("orbit") == "GEO") & ~F.col("mean_motion").between(0.9, 1.1)).cast("int")).alias("bad_geo"),
+        F.sum((real & (F.col("orbit") == "LEO") & ~F.col("mean_motion").between(11.0, 16.5)).cast("int")).alias("bad_leo"),
+        F.sum((real & (F.col("orbit") == "GEO") & ~F.col("mean_motion").between(0.9, 1.1)).cast("int")).alias("bad_geo"),
         F.percentile_approx((F.lit(run).cast("timestamp").cast("long") - ep.cast("long")) / 86400.0, 0.5).alias("age_med"),
         F.sum((F.col("group") == "globalstar").cast("int")).alias("gs"),
         F.sum((F.col("group") == "iridium-NEXT").cast("int")).alias("ir"),
@@ -233,7 +238,8 @@ def q_celestrak(df: DataFrame, run_ts: str, part: str | None) -> list[dict]:
         chk(s, L, "iridium", a["ir"], ok=lambda x: x >= 60, expect=">= 60"),
         chk(s, L, "geo_inmarsat_alphasat", a["geo"], ok=lambda x: x >= 4, expect=">= 4"),
         chk(s, L, "orbites_incoherentes", (a["bad_leo"] or 0) + (a["bad_geo"] or 0), ok=lambda x: x == 0,
-            expect="0 (révolutions/jour cohérentes LEO 11-16,5 / GEO 0,9-1,1)"),
+            warn=lambda x: x <= 5,
+            expect="0 (révolutions/jour LEO 11-16,5 / GEO 0,9-1,1, hors étages de fusée ; warn <= 5, écartés par Beacon)"),
         chk(s, L, "age_median_orbites_jours", a["age_med"], ok=lambda x: x <= 3, warn=lambda x: x <= 7,
             expect="<= 3 j (SGP4 se dégrade ensuite)"),
     ]
@@ -378,6 +384,28 @@ SOURCES: list[tuple[str, str, Callable]] = [
 ]
 
 
+# Contrôles bloquants entre formatted et usage : en « fail », le résultat Beacon serait faux.
+# Les autres (fraîcheur, volumes un peu bas…) restent des avertissements visibles dans Kibana.
+BLOCKING: dict[str, set[str]] = {
+    "anfr": {"lignes", "lignes_4G", "pct_sans_coordonnees"},
+    "openmeteo": {"cellules", "doublons_cellule", "heures_par_cellule_min", "pct_temperature_nulle",
+                  "temperature_plausible_c", "pct_rafales_nulles", "rafales_max_kmh"},
+    "vigilance": {"departements_echeance_J", "couleurs_hors_1_4"},
+    "arcep": {"operateurs", "fichiers_vides"},
+    "celestrak": {"satellites", "doublons_norad", "globalstar", "iridium", "orbites_incoherentes"},
+    "vizier": {"etoiles", "doublons_hip", "polaris_presente", "positions_manquantes_ou_hors_bornes"},
+    "jpl": {"couverture_inclut_run", "corps_soleil_terre_lune"},
+    "ign": {"cellules", "altitude_plausible_m"},
+}
+
+
+def blocking_failures(results: list[dict]) -> list[str]:
+    """Contrôles bloquants en échec ; une table illisible bloque toujours."""
+    return sorted(f"{r['source']}.{r['check']} = {r['value']} (attendu {r['expected']})" for r in results
+                  if r["status"] == "fail"
+                  and (r["check"] == "table_lisible" or r["check"] in BLOCKING.get(r["source"], ())))
+
+
 # ------------------------------------------------------------------ Elasticsearch
 PROPS = {
     "@timestamp": {"type": "date"},
@@ -478,6 +506,27 @@ def run(ingest_ts: str, spark: SparkSession | None = None, datalake_uri: str | N
     return {"run": ingest_ts, "checks": len(results), "status_counts": counts, "failed": failed, "docs_indexed": n}
 
 
+def run_gate(ingest_ts: str, spark: SparkSession | None = None, datalake_uri: str | None = None,
+             index: bool = True) -> dict:
+    """Barrière formatted → usage : contrôle les 8 sources avant les croisements.
+    Le DAG met la tâche en échec si « blocking » n'est pas vide ; les résultats sont indexés dans tous les cas."""
+    root = (datalake_uri or hdfs_datalake_uri()).rstrip("/")
+    own = spark is None
+    spark = spark or build_spark(app_name="quality-gate")
+    try:
+        results = evaluate(spark, root, ingest_ts, [s for s in SOURCES if s[1].startswith("formatted/")])
+    finally:
+        if own:
+            spark.stop()
+    n = to_es(results, ingest_ts) if index else 0
+    blocking = blocking_failures(results)
+    counts = {k: sum(r["status"] == k for r in results) for k in ORDER}
+    log.info("barrière qualité : %s", kv(run=ingest_ts, controles=len(results), **counts, bloquants=len(blocking)))
+    for b in blocking:
+        log.error("    BLOQUANT %s", b)
+    return {"run": ingest_ts, "checks": len(results), "status_counts": counts, "blocking": blocking, "docs_indexed": n}
+
+
 def main() -> None:
     import argparse
 
@@ -485,7 +534,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Rapport qualité formatted + usage → ES data-quality")
     ap.add_argument("ingest_ts", help="timestamp pipeline (ex. 20261217T110433Z)")
     ap.add_argument("--no-index", action="store_true", help="contrôles seulement (pas d'envoi ES)")
+    ap.add_argument("--gate", action="store_true", help="contrôles bloquants formatted → usage seulement")
     a = ap.parse_args()
+    if a.gate:
+        res = run_gate(a.ingest_ts, index=not a.no_index)
+        print("BARRIÈRE :", res)
+        raise SystemExit(1 if res["blocking"] else 0)
     log.info("terminé : %s", run(a.ingest_ts, index=not a.no_index))
 
 

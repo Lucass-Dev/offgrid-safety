@@ -12,6 +12,7 @@ Ordre :
     Fan-in :
         toutes les ingestions ──> transfer_to_hdfs
             ──> format_* (8 APIs, en parallèle)
+            ──> quality_gate (contrôles bloquants : donnée fausse = run arrêté avant les croisements)
             ──> combine_ign_relief ──> index_ign_relief
             ──> combine_arcep_cells (zones blanches × couverture ARCEP)
                 ──> ml_arcep_operateurs (MLlib : niveau ARCEP par opérateur, validation spatiale) ──> index_ml_arcep
@@ -76,7 +77,7 @@ from ingestion.vizier_hipparcos import run as run_vizier_hipparcos
 from ml.arcep_operateurs import run as run_ml_arcep_operateurs
 from monitoring.alerts import run_failed, task_failed, task_retry
 from monitoring.metrics import run as run_pipeline_metrics
-from quality.report import run as run_quality_report
+from quality.report import run as run_quality_report, run_gate as run_quality_gate
 
 
 def run_moment(ctx=None) -> datetime:
@@ -227,13 +228,22 @@ def offgrid_safety_datalake():
         # Métadonnées SPK (le .bsp reste binaire en raw)
         return run_format_jpl(ingest_ts=pipeline_timestamp())
 
+    @task(pool="spark", execution_timeout=timedelta(minutes=20))
+    def quality_gate(_fmt: list):
+        # Barrière formatted → usage : une donnée fausse arrête le run ici, le résultat Beacon et le site gardent le dernier run valide
+        result = run_quality_gate(ingest_ts=pipeline_timestamp())
+        if result["blocking"]:
+            # AirflowFailException : pas de relance, la même donnée échouerait encore
+            raise AirflowFailException("donnée invalide : " + " ; ".join(result["blocking"]))
+        return result
+
     @task(pool="spark")
-    def combine_ign_relief(_fmt_ign):
+    def combine_ign_relief(_gate):
         # Usage : KPI relief par cellule (altimétrie seule, pas de jointure ANFR)
         return run_combine_ign_relief(ingest_ts=pipeline_timestamp())
 
     @task(pool="spark", execution_timeout=timedelta(minutes=45))
-    def combine_arcep_cells(_fmt: list):
+    def combine_arcep_cells(_gate):
         # Croisement zones blanches (ANFR > 5 km) × couverture 4G officielle ARCEP des 4 opérateurs
         return run_combine_arcep_cells(ingest_ts=pipeline_timestamp())
 
@@ -344,13 +354,14 @@ def offgrid_safety_datalake():
     fmt_vizier = format_vizier_delta(xfer)
     fmt_jpl = format_jpl_delta(xfer)
 
-    usage_ign = combine_ign_relief(fmt_ign)
-    usage_arcep = combine_arcep_cells([fmt_meteo, fmt_arcep])
-    usage_beacon = combine_beacon(
-        [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_celestrak, fmt_vizier, fmt_jpl, fmt_ign, usage_arcep]
+    gate = quality_gate(
+        [fmt_meteo, fmt_anfr, fmt_vigilance, fmt_arcep, fmt_celestrak, fmt_vizier, fmt_jpl, fmt_ign]
     )
+    usage_ign = combine_ign_relief(gate)
+    usage_arcep = combine_arcep_cells(gate)
+    usage_beacon = combine_beacon([gate, usage_arcep])
     indexed_beacon = index_beacon(usage_beacon)
-    indexed_ml = index_ml_arcep(ml_arcep_operateurs([usage_arcep, fmt_anfr, fmt_ign]))
+    indexed_ml = index_ml_arcep(ml_arcep_operateurs([usage_arcep]))
     indexed_ign = index_ign_relief(usage_ign)
     indexed_anfr = index_anfr_antennes(fmt_anfr)
     indexed_meteo = index_openmeteo(fmt_meteo)

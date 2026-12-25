@@ -118,8 +118,9 @@ REQUIRED_COLS = {"adm_lb_nom", "generation", "statut"}   # opérateur, technolog
 # Emprise France métropolitaine + Corse (contrôle de cohérence des coordonnées)
 FR_BBOX = (-5.3, 41.2, 9.7, 51.2)
 PAGE_SIZE = 5000               # réduit automatiquement si l'API plafonne plus bas
-TIMEOUT_S = 300
+TIMEOUT_S = 120
 MAX_RETRIES = 4
+REUSE_MAX_DAYS = 14             # ANFR en panne : âge maximal du dernier relevé réutilisable (source hebdomadaire)
 LAYER, API, ENTITY = "raw", "anfr", "antennes"
 TS_RE = re.compile(r"^\d{8}T\d{6}Z$")      # convention de l'équipe : raw/<api>/<entité>/<timestamp>/
 UA = {"User-Agent": "offgrid-safety-datalake (ISEP student project)"}
@@ -192,10 +193,17 @@ def get(s: requests.Session, url: str, params: dict) -> requests.Response:
             err = f"réseau : {e}"
         else:
             if r.status_code == 200:
-                return r
-            if r.status_code not in (429, 500, 502, 503, 504):
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = None
+                if isinstance(body, dict) and body.get("result", body):
+                    return r
+                err = "réponse vide ou illisible"
+            elif r.status_code not in (429, 500, 502, 503, 504):
                 raise RuntimeError(f"ANFR {r.status_code} sur {r.url[:200]} : {r.text[:300]}")
-            err = f"HTTP {r.status_code}"
+            else:
+                err = f"HTTP {r.status_code}"
         wait = 5 * attempt
         log.warning("tentative %d/%d échouée (%s), nouvel essai dans %ds", attempt, MAX_RETRIES, err, wait)
         time.sleep(wait)
@@ -305,7 +313,37 @@ def probe() -> None:
 
 
 # --------------------------------------------------------------------------- run
+def last_snapshot(store: Storage, ts: str) -> tuple[str, float] | None:
+    """Dernier relevé ANFR complet avant ce run : (dossier, âge en jours). Stockage local seulement."""
+    base = f"{LAYER}/{API}/{ENTITY}"
+    if store.bucket or not (store.root / base).is_dir():
+        return None
+    done = sorted(p.name for p in (store.root / base).iterdir()
+                  if TS_RE.match(p.name) and p.name < ts and store.exists(f"{base}/{p.name}/_manifest.json"))
+    if not done:
+        return None
+    fmt = "%Y%m%dT%H%M%SZ"
+    return done[-1], (datetime.strptime(ts, fmt) - datetime.strptime(done[-1], fmt)).total_seconds() / 86400
+
+
 def run(run_date: date | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
+    """Télécharge le relevé ANFR ; si le serveur est en panne, reprend le dernier relevé complet récent.
+    L'ANFR publie une fois par semaine : quelques jours d'écart ne changent presque rien aux zones blanches.
+    Le rapport qualité signale l'âge réel du relevé utilisé (contrôle fraicheur_partition_jours)."""
+    try:
+        return download(run_date, force, pipeline_ts)
+    except Exception as exc:
+        ts, store = pipeline_timestamp(pipeline_ts), Storage()
+        prev = last_snapshot(store, ts)
+        if prev is None or prev[1] > REUSE_MAX_DAYS:
+            raise
+        base = f"{LAYER}/{API}/{ENTITY}"
+        store.delete_prefix(f"{base}/{ts}")            # fichiers partiels de cet essai
+        log.warning("ANFR indisponible (%s) : reprise du relevé %s (%.1f jours)", exc, *prev)
+        return store.uri(f"{base}/{prev[0]}/_manifest.json")
+
+
+def download(run_date: date | None = None, force: bool = False, pipeline_ts: str | None = None) -> str:
     ts = pipeline_timestamp(pipeline_ts)
     run_date = run_date or datetime.strptime(ts[:8], "%Y%m%d").date()
     store = Storage()
