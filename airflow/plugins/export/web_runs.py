@@ -103,12 +103,13 @@ def build(spark, run: str) -> dict:
     if df is None:
         raise RuntimeError(f"export : run {run} absent de usage/beacon/cells_hourly")
     rows = df.select("cell_id", "lat", "lon", "elevation_m", "department", "arcep_n_operateurs_4g", "ts_utc",
-                     "status", "sat_leo_visible", "gusts_kmh", "reasons", "sun_elev_deg").collect()
+                     "status", "sat_leo_visible", "gusts_kmh", "reasons", "sun_elev_deg", "vigilance_level").collect()
     ml, walk = ml_block(spark, run)
     relief = horizons(spark, run)
     hours = sorted({r["ts_utc"] for r in rows})
     hidx = {h: i for i, h in enumerate(hours)}
     cells, sun = {}, [[] for _ in hours]
+    vig_run: dict[str, int] = {}  # couleur la plus grave du département sur les heures du run
     for r in rows:
         c = cells.setdefault(r["cell_id"], {
             "lat": r["lat"], "lon": r["lon"], "z": r["elevation_m"], "d": r["department"],
@@ -119,6 +120,8 @@ def build(spark, run: str) -> dict:
         c["leo"][i] = min(9, int(r["sat_leo_visible"] or 0))
         c["g"] = max(c["g"], float(r["gusts_kmh"] or 0))
         c["rs"].update(r["reasons"] or [])
+        if r["department"] and r["vigilance_level"]:
+            vig_run[r["department"]] = max(vig_run.get(r["department"], 0), int(r["vigilance_level"]))
         if r["sun_elev_deg"] is not None:
             sun[i].append(r["sun_elev_deg"])
     out = [[round(c["lat"], 4), round(c["lon"], 4), round(c["z"] or 0), c["d"], c["ops"] or 0, "".join(c["st"]),
@@ -137,6 +140,7 @@ def build(spark, run: str) -> dict:
         vigilance = {r["domain_id"]: r["m"] for r in
                      df.where((F.col("echeance") == "J") & (F.length("domain_id") <= 2))
                      .groupBy("domain_id").agg(F.max("max_color_id").alias("m")).collect()}
+    vigilance.update(vig_run)
     return {"run": run, "hours": [h.isoformat() for h in hours],
             "sun": [round(sum(v) / len(v), 1) if v else None for v in sun], "cells": out, "sats": sats,
             "vigilance": vigilance, "quality": quality(run), "ml": ml}

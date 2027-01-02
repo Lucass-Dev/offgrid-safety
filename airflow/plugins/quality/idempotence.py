@@ -21,6 +21,7 @@ TABLES = {
     "formatted/openmeteo/previsions": ["cell_id"],
     "formatted/ign/altimetrie": ["cell_id"],
     "formatted/vigilance/cartes": None,
+    "formatted/vigilance/creneaux": None,
     "formatted/celestrak/orbites": None,
     "usage/ign/relief": ["cell_id"],
     "usage/arcep/cells_coverage": ["cell_id"],
