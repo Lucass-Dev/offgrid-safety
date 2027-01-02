@@ -188,7 +188,7 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
 <section class="band" id="regles" data-pg="methode" hidden>
   <p class="kick">::Règles</p>
   <h2>Comment Beacon décide</h2>
-  <p class="lead">Peut‑on sortir à pied dans cette zone, à cette heure ? <b>Sortie possible</b> (GO) : aucun critère du tableau n’est atteint. <b>Prudence</b> : au moins un critère d’alerte. <b>Sortie déconseillée</b> (NO_GO) : au moins un critère dangereux. La couleur ne dit jamais si le téléphone capte : toutes ces zones sont à plus de 5 km d’une antenne 4G.</p>
+  <p class="lead">Peut‑on sortir à pied dans cette zone, à cette heure ? <b>Sortie possible</b> (GO) : aucun critère du tableau n’est atteint. <b>Prudence</b> : au moins un critère d’alerte, mais aucun dangereux. <b>Sortie déconseillée</b> (NO_GO) : au moins un critère dangereux. La couleur ne dit jamais si le téléphone capte : toutes ces zones sont à plus de 5 km d’une antenne 4G.</p>
   <div class="scrollx"><table><thead><tr><th>Critère</th><th><svg class="gl" viewBox="0 0 14 14"><path d="M7 1 13.5 13H.5z" fill="#f0a21c"/></svg>Prudence</th><th><svg class="gl" viewBox="0 0 14 14"><path d="M2 2l10 10M12 2 2 12" stroke="#cf3a2a" stroke-width="3.4"/></svg>Sortie déconseillée</th></tr></thead><tbody>
   <tr><th>Rafales</th><td>dès 50 km/h</td><td>dès 70 km/h</td></tr>
   <tr><th>Pluie</th><td>dès 1 mm/h</td><td>dès 4 mm/h</td></tr>
@@ -196,8 +196,8 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
   <tr><th>Température</th><td>−10 °C ou moins</td><td></td></tr>
   <tr><th>Temps</th><td></td><td>orage ou fortes précipitations</td></tr>
   <tr><th>Vigilance Météo‑France</th><td>orange</td><td>rouge</td></tr>
-  <tr><th>Appel d’urgence par satellite</th><td>aucun satellite au‑dessus de l’horizon (Globalstar, Iridium, Inmarsat, Alphasat)</td><td></td></tr>
-  <tr><th>Se repérer la nuit</th><td>étoiles invisibles : ciel trop nuageux ou pas assez sombre</td><td></td></tr>
+  <tr><th>Appel d’urgence par satellite</th><td>aucun satellite assez haut dans le ciel (10° pour Globalstar et Iridium, 5° pour Inmarsat et Alphasat)</td><td></td></tr>
+  <tr><th>Se repérer la nuit</th><td>étoiles invisibles : ciel couvert à 50 % ou plus, ou pas encore assez sombre</td><td></td></tr>
   </tbody></table></div>
 </section>
 
@@ -556,14 +556,14 @@ return {size,show(x){on=x;if(x)size();dirty=true;},
   zoom(k){goal.d=Math.max(1.4,Math.min(40,goal.d*k));dirty=true;},north(){v.yaw=((v.yaw%360)+540)%360-180;goal.yaw=0;dirty=true;},sat(x){sat=x;p0=performance.now();dirty=true;}};
 };
 </script>
-<script>/* ---------- DAG Airflow : reproduction exacte de offgrid_safety_datalake (34 tâches) ---------- */
+<script>/* ---------- DAG Airflow : reproduction exacte de offgrid_safety_datalake (36 tâches) ---------- */
 window.dagInit=function(){
   var dagEl=document.getElementById('dag'),svg=document.getElementById('dagsvg'),det=document.getElementById('dagdetail');
   if(!dagEl)return;
   var COLS=[
     ['Ingestion','8 sources → disque local',[
       ['ingestion_anfr_antennes','Antennes ANFR','Télécharge les supports d’antennes 2G à 5G de l’ANFR. Sert aussi à définir les zones blanches : cellules à plus de 5 km de toute antenne 4G.'],
-      ['ingestion_open_meteo','Prévisions Open-Meteo','Prévisions horaires sur 24 h (rafales, pluie, visibilité, nuages) pour chaque cellule de zone blanche. Attend l’ANFR, qui donne la liste des cellules.'],
+      ['ingestion_open_meteo','Prévisions Open-Meteo','Prévisions horaires sur 48 h (rafales, pluie, visibilité, nuages) pour chaque cellule de zone blanche. Attend l’ANFR, qui donne la liste des cellules.'],
       ['ingestion_ign_altimetrie','Relief IGN','Altitude IGN au centre de chaque cellule et sur 36 directions × 9 distances (jusqu’à 20 km). Attend l’ANFR.'],
       ['ingestion_arcep_couverture','Couverture ARCEP','Cartes de couverture 4G des quatre opérateurs. Publiées chaque trimestre : réutilisées si déjà téléchargées.'],
       ['ingestion_meteofrance_vigilance','Vigilance Météo-France','Niveaux de vigilance météo par département (vert, jaune, orange, rouge).'],
@@ -571,7 +571,7 @@ window.dagInit=function(){
       ['ingestion_vizier_hipparcos','Étoiles Hipparcos','Catalogue d’étoiles Hipparcos (VizieR), repères pour s’orienter la nuit. Donnée de référence téléchargée une seule fois.'],
       ['ingestion_jpl_de421','Éphémérides JPL','Éphémérides DE421 du JPL pour la position du Soleil et de la Lune. Donnée de référence téléchargée une seule fois.']]],
     ['Raw','stockage brut HDFS',[
-      ['transfer_to_hdfs','Transfert vers HDFS','Pousse tous les fichiers bruts du run dans HDFS (raw/<source>/<run>), répliqués sur les deux datanodes. Attend les 8 ingestions.']]],
+      ['transfer_to_hdfs','Transfert vers HDFS','Copie les nouveaux fichiers bruts dans HDFS (raw/source/entité/run), répliqués sur les deux datanodes. Attend les 8 ingestions.']]],
     ['Formatted','Spark → tables Delta',[
       ['format_anfr_delta','Format ANFR','Lit le brut dans HDFS, nettoie et type les colonnes, écrit la table Delta formatted/anfr/antennes (une partition par run).'],
       ['format_openmeteo_delta','Format Open-Meteo','Une ligne par cellule, avec ses prévisions heure par heure en UTC, dans la table Delta formatted/openmeteo/previsions.'],
@@ -585,10 +585,10 @@ window.dagInit=function(){
       ['quality_gate','Barrière qualité','Contrôle les 8 sources avant les croisements. Si une donnée est fausse (table vide, doublons, valeur impossible), le run s’arrête ici et le résultat n’est pas publié.',1],
       ['combine_ign_relief','Relief par cellule','Altitude, dénivelé et horizon de chaque cellule → usage/ign.'],
       ['combine_arcep_cells','Zones blanches × ARCEP','Chaque zone blanche est-elle vraiment sans 4G ? Croise les cellules avec la couverture déclarée par les opérateurs.'],
-      ['combine_beacon','Beacon','Cœur du projet : pour chaque cellule et chaque heure, statut GO, PRUDENCE ou NO_GO et ses raisons (météo, vigilance, satellites visibles, ciel, relief). Croise 7 sources et l’ARCEP.',1],
+      ['combine_beacon','Beacon','Cœur du projet : pour chaque cellule et chaque heure, statut GO, PRUDENCE ou NO_GO et ses raisons (météo, vigilance, satellites, ciel nocturne). Croise 7 sources et l’ARCEP.',1],
       ['ml_arcep_operateurs','Modèle ML','Spark MLlib : niveau de couverture 4G par opérateur et point où marcher pour capter. Validation croisée par département, comparaison à des règles simples.',1]]],
     ['Indexation','Elasticsearch → Kibana',[
-      ['index_beacon','Index Beacon','Envoie les statuts heure par heure dans l’index beacon-cells (dashboard Beacon et cette page).'],
+      ['index_beacon','Index Beacon','Envoie les statuts heure par heure dans l’index beacon-cells (dashboard Beacon).'],
       ['index_ml_arcep','Index ML','Envoie prédictions, conseils de marche et métriques dans les index ml-arcep-* (dashboard ML).'],
       ['index_ign_relief','Index relief','Envoie le relief par cellule dans Elasticsearch.'],
       ['index_anfr_antennes','Index ANFR','Envoie les antennes dans l’index api-anfr.'],
@@ -661,7 +661,7 @@ const D=window.BEACON,$=id=>document.getElementById(id),NH=D.hours.length,C=D.ce
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),nf=v=>v.toLocaleString('fr-FR'),pc=(a,b)=>b?Math.round(a/b*100)+' %':'–';
 const COL={G:'#2462c4',P:'#f0a21c',N:'#cf3a2a'},LAB={G:'Sortie possible',P:'Prudence',N:'Sortie déconseillée'},SAY={G:'Sortie possible',P:'Sortie avec prudence',N:'Sortie déconseillée'},VIG={1:'verte',2:'jaune',3:'orange',4:'rouge'};
 const gl=s=>'<svg class="gl" viewBox="0 0 14 14" aria-hidden="true">'+(s==='G'?'<circle cx="7" cy="7" r="6" fill="#2462c4"/>':s==='P'?'<path d="M7 1 13.5 13H.5z" fill="#f0a21c"/>':'<path d="M2 2l10 10M12 2 2 12" stroke="#cf3a2a" stroke-width="3.4"/>')+'</svg>';
-const WHY={'nuit sans repère céleste':'nuit sans étoiles visibles','pluie modérée':'pluie ≥ 1 mm/h','aucun satellite d\'urgence visible':'aucun satellite au‑dessus de l’horizon'};
+const WHY={'nuit sans repère céleste':'nuit sans étoiles visibles','pluie modérée':'pluie ≥ 1 mm/h','aucun satellite d\'urgence visible':'aucun satellite assez haut dans le ciel'};
 const why=r=>r?(WHY[r]||String(r).replace('>=','≥').replace('<=','≤')):'aucune gêne';
 const HT=D.hoursFull.map(h=>Date.UTC(+h.slice(0,4),+h.slice(5,7)-1,+h.slice(8,10),+h.slice(11,13)));
 const TZ='Europe/Paris',fmt=(t,o)=>new Date(t).toLocaleString('fr-FR',{timeZone:TZ,...o}),hh=t=>fmt(t,{hour:'2-digit'}).replace(/\s*h?$/,'')+' h';
