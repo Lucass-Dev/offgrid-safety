@@ -228,8 +228,8 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
 <section class="band black" id="pipeline" data-pg="pipeline" hidden>
   <p class="kick">::Pipeline</p>
   <h2>Du téléchargement au site, 36 tâches</h2>
-  <p class="lead">Un DAG Airflow se lance chaque jour à 8 h et refait tout. Touchez une tâche pour voir ce qu’elle fait et ce dont elle dépend. Dans le pipeline, une zone s’appelle une cellule.</p>
-  <div class="dagfacts"><span><b>8</b> sources</span><span><b>36</b> tâches</span><span><b>25 min</b> environ par run</span><span id="dagLast" hidden></span><span><b>2</b> relances automatiques au plus en cas d’échec</span></div>
+  <p class="lead">Un DAG Airflow se lance chaque jour à 8 h et met tout à jour. Touchez une tâche pour voir ce qu’elle fait et ce dont elle dépend. Dans le pipeline, une zone s’appelle une cellule.</p>
+  <div class="dagfacts"><span><b>8</b> sources</span><span><b>36</b> tâches</span><span><b>40 min</b> environ par run</span><span id="dagLast" hidden></span><span><b>2</b> relances automatiques au plus en cas d’échec</span></div>
   <div class="dagwrap"><svg class="dagsvg" id="dagsvg" aria-hidden="true"></svg><div class="dag" id="dag"></div></div>
   <div class="dagdetail" id="dagdetail" aria-live="polite"></div>
   <p class="rt"><b>En parallèle, en temps réel :</b> toutes les 30 secondes, un producteur calcule la position des satellites et l’envoie dans Kafka. Un consommateur l’écrit dans Elasticsearch pour un dashboard Kibana en direct.</p>
@@ -577,7 +577,7 @@ window.dagInit=function(){
       ['format_openmeteo_delta','Format Open-Meteo','Une ligne par cellule, avec ses prévisions heure par heure en UTC, dans la table Delta formatted/openmeteo/previsions.'],
       ['format_ign_delta','Format IGN','Range les profils d’altitude de chaque cellule dans la table Delta formatted/ign/altimetrie.'],
       ['format_arcep_delta','Format ARCEP','Inventaire des cartes de couverture des quatre opérateurs (trimestre, taille) dans la table Delta formatted/arcep/couverture.'],
-      ['format_vigilance_delta','Format Vigilance','Une ligne par département et par phénomène dans la table Delta formatted/vigilance/cartes.'],
+      ['format_vigilance_delta','Format Vigilance','Deux tables Delta : la couleur de la journée par département (formatted/vigilance/cartes) et les horaires de chaque phénomène (formatted/vigilance/creneaux), utilisés heure par heure par Beacon.'],
       ['format_celestrak_delta','Format CelesTrak','Éléments orbitaux typés dans la table Delta formatted/celestrak/orbites.'],
       ['format_vizier_delta','Format Hipparcos','Étoiles (position, magnitude) dans la table Delta formatted/vizier/etoiles.'],
       ['format_jpl_delta','Format JPL','Description du fichier d’éphémérides (dates couvertes, astres) dans la table Delta formatted/jpl/ephemerides.']]],
