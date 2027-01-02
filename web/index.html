@@ -62,6 +62,7 @@ a{color:inherit}button,input{font:inherit;color:inherit}button{cursor:pointer}:f
 #lk{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden}#lk line{stroke-linecap:round}.lc{stroke:#14323a;stroke-width:6;opacity:.45}.lf{stroke:#ffb52e;stroke-width:2.6;stroke-dasharray:10 9;animation:flow .7s linear infinite}.lf{stroke-width:3.2}#lk .ir .lf{stroke:#cfc8ff}#lk .sel .lc{stroke-width:9;opacity:.6}#lk .sel .lf{stroke-width:4.6}#lk .no .lf{stroke:#ff6a55;stroke-dasharray:3 9;animation:none}#lk .sl rect{fill:rgba(30,45,48,.9)}#lk .gs .sl rect{fill:#f6b733}#lk .ir .sl rect{fill:#5b4bd0}#lk .no .sl rect{fill:#a92c1f}#lk text{font:600 12.5px var(--mono);fill:#fff}#lk .gs .sl text{fill:#2e2d2a}#lk .no .sl text{fill:#fff}#lk .pl{fill:none;stroke:#ffb52e;stroke-width:2.5;animation:pul 2s ease-out infinite}#lk .p2{animation-delay:1s}
 #dg .on line{stroke:#d98200;stroke-width:1.2;stroke-dasharray:4 3;animation:flow2 .7s linear infinite}#dg .on circle{fill:#f59e0b;stroke:#2e2d2a}#dg .ir line{stroke:#5b4bd0}#dg .ir circle{fill:#7c6cf2}#dg .no line{display:none}#dg .no circle{fill:#a59d8d}
 @keyframes flow{to{stroke-dashoffset:-19}}@keyframes flow2{to{stroke-dashoffset:-7}}@keyframes pul{from{r:6px;opacity:1}to{r:30px;opacity:0}}
+#anS{display:flex;gap:5px}#anS button{flex:1;height:22px;padding:8px 0;border:0;background:none}#anS i{display:block;height:6px;border-radius:3px;background:var(--ink);width:0}#anS button{position:relative}#anS button::before{content:"";position:absolute;inset:8px 0;border-radius:3px;background:var(--line)}#anS i{position:relative}.anh{display:flex;justify-content:space-between;gap:12px;margin-top:8px}.anh b{font-size:20px;font-weight:600;line-height:1.2;letter-spacing:-.02em}.anh span{font:500 14px/1.7 var(--mono);white-space:nowrap}#anX{min-height:4.5em;margin-top:6px;color:#55524e}.anb{display:flex;gap:8px;margin-top:8px}.anb .btn{flex:1;min-height:42px;background:#f8f5ef;box-shadow:inset 0 0 0 1px #cbc4b8}.anb .btn.on{background:var(--am2);box-shadow:none}
 @media(prefers-reduced-motion:reduce){#lk *,#dg *{animation:none!important}#lk .pl{display:none}}
 .bar{left:calc(15*var(--u));right:calc(11*var(--u));bottom:calc(14*var(--u));height:max(44px,calc(48*var(--u)));padding:0 calc(7*var(--u)) 0 calc(14*var(--u));display:flex;align-items:center;gap:calc(8*var(--u));font-size:max(13px,calc(14.5*var(--u)))}.bar p{margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar p b{font-weight:600}
 .btn{border:0;background:var(--pan);border-radius:calc(9*var(--u));min-height:34px;padding:0 calc(12*var(--u));font:500 max(11px,calc(12*var(--u)))/1 var(--mono);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}.btn:hover,.btn[aria-pressed=true]{background:var(--am2)}.zm,.vw{display:flex;gap:3px}.zm .btn{min-width:34px;padding:0;font-size:15px}#map:not(.d3)~.bar .zm{display:none}
@@ -213,7 +214,9 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
   <h2>Pas de réseau ? Le modèle dit où marcher</h2>
   <p class="lead">Autour de chaque zone, il teste 144 points jusqu’à 3 km : 36 directions, 4 distances. Pour chacun, il estime la chance de capter Orange, SFR, Free ou Bouygues à partir des antennes et du relief, puis garde le meilleur compromis avec le temps de marche.</p>
   <div class="two">
-    <figure class="ex" ><svg id="radar" viewBox="0 0 520 400" role="img" aria-label="Schéma : 144 points testés autour d'une zone, avec un point conseillé"></svg><figcaption class="note">Schéma de principe, pas un cas réel.</figcaption></figure>
+    <figure class="ex"><svg id="radar" viewBox="0 0 520 400" role="img" aria-label="Animation en 8 étapes : sans réseau, 144 points sont testés autour de vous, le modèle estime la chance de capter et le temps de marche, puis conseille le meilleur compromis."></svg>
+      <div class="an"><div id="anS"></div><p class="anh"><b id="anT"></b><span id="anN"></span></p><p id="anX"></p><div class="anb"><button type="button" class="btn" id="anB">Précédent</button><button type="button" class="btn on" id="anP">Pause</button><button type="button" class="btn" id="anF">Suivant</button></div></div>
+      <figcaption class="note">Exemple inventé pour expliquer le principe. La distance de l’antenne n’est pas à l’échelle.</figcaption></figure>
     <div><h3>Conseils réussis en partant d’une zone sans 4G selon l’ARCEP</h3><div class="hb" id="ml1"></div><p class="note"><b id="mlProv">Scores provisoires, voir « À retenir ». </b>Chaque méthode désigne une zone voisine et un opérateur, à 5 km au plus. C’est réussi si l’ARCEP y déclare bien cet opérateur en 4G. <span id="mlN"></span>Les zones sans aucun réseau à 5 km ne comptent pas. Le modèle est noté sur des départements qu’il n’a jamais vus.</p></div>
   </div>
   <div class="two">
@@ -927,11 +930,66 @@ const p1=v=>(v*100).toFixed(1).replace('.',',').replace(',0','')+' %',rel=m&&m.t
 $('mlKeep').innerHTML=['L’information la plus utile au modèle est '+(rel?'le relief, avant la distance à l’antenne.':'la position des antennes, avant le relief.'),'Monter au point le plus haut réussit '+(up?'moins':'plus')+' souvent que le hasard.','Pour choisir seulement l’opérateur, le modèle n’aide presque pas : '+p1(BC[B])+' de bons choix, contre '+p1(BC.baseline_majorite)+' en prenant toujours le même.','La couverture ARCEP est théorique et déclarée par les opérateurs. Rien n’a été mesuré sur le terrain.'].concat(m?[]:['<b>Scores à recalculer.</b> 301 des 1 343 zones évaluées ont leur centre hors de France, où l’ARCEP n’a aucune donnée. Elles faussent ces résultats.']).map(x=>'<li>'+x+'</li>').join('');
 {const e=m&&m.cellules_evaluees_sans_reseau_ici;$('mlN').textContent=e?'Calculé sur '+nf(e[B])+' zones. ':'';}$('mlProv').hidden=!!m;$('outL').hidden=!!m;}
 
-/* ---- schéma où marcher ---- */
-{const cx=205,cy=215,R=[28,56,112,168];let s='<g fill="none" stroke="#d6d1ca">'+R.map(r=>'<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'"/>').join('')+'</g><g fill="#8b8680">';
-for(let a=0;a<36;a++)R.forEach(r=>{const t=a*Math.PI/18;s+='<circle cx="'+(cx+r*Math.sin(t)).toFixed(1)+'" cy="'+(cy-r*Math.cos(t)).toFixed(1)+'" r="'+(r<40?1.8:3)+'"/>';});
-const t=5*Math.PI/18,x=cx+112*Math.sin(t),y=cy-112*Math.cos(t);
-s+='</g><path d="M'+cx+' '+cy+'L'+x+' '+y+'" stroke="#f59e0b" stroke-width="6" stroke-linecap="round"/><circle cx="'+cx+'" cy="'+cy+'" r="9" fill="#111"/><circle cx="'+x+'" cy="'+y+'" r="12" fill="#f59e0b" stroke="#111" stroke-width="3"/><path d="M462 78V34M450 78l12-44 12 44M454 62h16" stroke="#111" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M446 22a22 22 0 0 0 0 26M478 22a22 22 0 0 1 0 26" stroke="#111" stroke-width="3" fill="none"/><path d="M'+(x+18)+' '+(y-9)+'L440 66" stroke="#111" stroke-width="2" stroke-dasharray="5 5"/><g font-family="Inter Tight,sans-serif" font-size="17" fill="#111"><text x="462" y="102" text-anchor="middle" font-weight="700">Antenne</text><text x="'+(x+20)+'" y="'+(y+18)+'" font-weight="700" stroke="#eae6de" stroke-width="5" paint-order="stroke">Point conseillé</text><text x="'+cx+'" y="'+(cy+30)+'" text-anchor="middle" font-weight="700" stroke="#eae6de" stroke-width="5" paint-order="stroke">Vous êtes ici</text><text x="385" y="330" fill="#55524e">Dernier cercle :</text><text x="385" y="352" fill="#55524e">3 km</text></g>';$('radar').innerHTML=s;}
+/* ---- schéma animé « où marcher » : 8 étapes, même règle que le modèle (chance − 0,2 point par minute, 75 min au plus) ---- */
+{const cx=205,cy=212,R=[28,56,112,168],KM=[.5,1,2,3],ax=462,ay=66,G=Math.PI/180,EX=[
+  ['Vous n’avez pas de réseau','Vous êtes dans une zone blanche : l’antenne 4G la plus proche est à plus de 5 km.',3.6],
+  ['144 points sont testés autour de vous','36 directions et 4 distances : 0,5 km, 1 km, 2 km et 3 km.',4.6],
+  ['Le modèle regarde les antennes et le relief','Où sont les antennes, à quelle distance, et qu’est‑ce qui les cache ? Ici, une colline vous sépare de l’antenne.',5.4],
+  ['Il estime la chance de capter en chaque point','Plus le point est vert, plus la chance est forte. Le calcul est fait pour Orange, SFR, Free et Bouygues.',5],
+  ['Il compte le temps de marche','15 min par kilomètre, plus 12 min pour 60 m de montée. Les points à plus de 75 min sont écartés.',6],
+  ['Il garde le meilleur compromis','B offre 2 points de chance de plus, mais demande 21 min de marche en plus. Le modèle choisit A.',5.4],
+  ['Vous marchez jusqu’au point conseillé','2 km vers le nord‑est, avec 60 m de montée : environ 42 min.',4.6],
+  ['Vous avez de bonnes chances de capter','82 % au point A, contre 12 % au départ. C’est une estimation, pas une garantie.',6]];
+const svg=$('radar'),xy=(a,r)=>[cx+r*Math.sin(a*G),cy-r*Math.cos(a*G)],A=xy(50,112),B=xy(50,168),pts=[];
+/* exemple inventé : chances et montées par direction, de sorte que A soit bien le meilleur score */
+for(let j=0;j<4;j++)for(let i=0;i<36;i++){const a=i*10,d=Math.abs((a-50+540)%360-180),far=KM[j]>=2?1:KM[j]===1?.28:.06,w=Math.abs((a-250+540)%360-180),
+  p=a===50&&j===2?.82:a===50&&j===3?.84:Math.min(.78,.08+.7*far*Math.exp(-d*d/1100)+(j===3?.3:j===2?.12:0)*Math.exp(-w*w/700)),
+  up=a===50?(j===3?90:j===2?60:30):KM[j]*(a>=80&&a<=150?75:a>=180&&a<=300?12:25);pts.push({i,j,p,min:15*KM[j]+.2*up,x:xy(a,R[j])[0],y:xy(a,R[j])[1]});}
+const halo='stroke="#eae6de" stroke-width="5" paint-order="stroke" stroke-linejoin="round"',tower='<path d="M0 0V-44M-12 0L0-44 12 0M-8-16H8" stroke="#111" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+const card=(id,y,l,t)=>'<g id="'+id+'"><rect x="382" y="'+y+'" width="132" height="78" rx="12" fill="#f4f0e9" stroke="#111" stroke-width="0"/><circle cx="403" cy="'+(y+21)+'" r="11" fill="#111"/><text x="403" y="'+(y+26)+'" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">'+l+'</text><text x="421" y="'+(y+26)+'" font-size="16" font-weight="700">'+t[0]+'</text><text x="394" y="'+(y+49)+'" font-size="15">'+t[1]+'</text><text x="394" y="'+(y+68)+'" font-size="15">'+t[2]+'</text></g>';
+svg.setAttribute('viewBox','0 0 520 400');svg.innerHTML='<g font-family="Inter Tight,sans-serif" fill="#111">'
+ +'<g id="aR" fill="none" stroke="#cbc4b8">'+R.map(r=>'<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'"/>').join('')+'</g>'
+ +'<g id="aH"><g transform="translate(270 185) rotate(-32)" stroke="#8a7350" fill="#b99f74"><ellipse rx="17" ry="36" fill-opacity=".3"/><ellipse rx="11" ry="24" fill-opacity=".4"/><ellipse rx="5" ry="12" fill-opacity=".5"/></g><text x="292" y="226" font-size="15" font-weight="700" fill="#6b5630" '+halo+'>Colline</text></g>'
+ +'<g id="aP">'+pts.map(q=>'<circle cx="'+q.x.toFixed(1)+'" cy="'+q.y.toFixed(1)+'" r="0"/>').join('')+'</g>'
+ +'<g id="aL" font-size="13" font-weight="600" fill="#55524e" text-anchor="middle">'+R.map((r,j)=>'<text x="'+cx+'" y="'+(cy+r+(j?5:4))+'" '+halo+'>'+String(KM[j]).replace('.',',')+(j===3?' km':'')+'</text>').join('')+'</g>'
+ +'<path id="aS" fill="none" stroke="#cf3a2a" stroke-width="2.5" stroke-dasharray="6 5"/><path id="aX" d="M-8-8L8 8M8-8L-8 8" stroke="#cf3a2a" stroke-width="4.5" stroke-linecap="round"/>'
+ +'<path id="aG" fill="none" stroke="#1b8a55" stroke-width="3" stroke-dasharray="6 5"/>'
+ +'<path id="aW" fill="none" stroke="#f59e0b" stroke-width="6" stroke-linecap="round"/>'
+ +'<g id="aA" transform="translate('+ax+' '+(ay+10)+')">'+tower+'<g id="aO" fill="none" stroke="#111" stroke-width="3"><path d="M-16-56a22 22 0 0 0 0 26M16-56a22 22 0 0 1 0 26"/></g><text y="24" text-anchor="middle" font-size="17" font-weight="700">Antenne</text></g>'
+ +'<g id="aB" text-anchor="middle" font-size="14" font-weight="700"><g id="aBb"><circle cx="'+B[0].toFixed(1)+'" cy="'+B[1].toFixed(1)+'" r="12" fill="#eae6de" stroke="#111" stroke-width="2.5"/><text x="'+B[0].toFixed(1)+'" y="'+(B[1]+5).toFixed(1)+'">B</text></g><circle id="aBr" cx="'+A[0].toFixed(1)+'" cy="'+A[1].toFixed(1)+'" r="12" stroke="#111" stroke-width="2.5"/><text x="'+A[0].toFixed(1)+'" y="'+(A[1]+5).toFixed(1)+'">A</text></g>'
+ +'<text id="aF" x="344" y="372" font-size="15" font-weight="600" fill="#a33022" '+halo+'>Plus de 75 min</text>'
+ +card('aC1',176,'A',['2 km','82 % de chance','42 min'])+card('aC2',264,'B',['3 km','84 % de chance','63 min'])
+ +'<g id="aU"><circle id="aUw" r="12" fill="none" stroke="#111" stroke-width="2"/><circle id="aUd" r="9" fill="#111" stroke="#eae6de" stroke-width="2.5"/></g><text id="aV" x="'+cx+'" y="'+(cy+32)+'" text-anchor="middle" font-size="17" font-weight="700" '+halo+'>Vous êtes ici</text></g>';
+const q=id=>svg.querySelector('#'+id),dots=[...q('aP').children],E={};['aR','aH','aL','aS','aX','aG','aW','aA','aO','aB','aBb','aBr','aF','aC1','aC2','aU','aUw','aUd','aV'].forEach(i=>E[i]=q(i));
+const op=(e,v)=>e.setAttribute('opacity',v.toFixed(3)),cl=v=>Math.max(0,Math.min(1,v)),ez=v=>{v=cl(v);return v*v*(3-2*v);},mix=(a,b,t)=>'rgb('+a.map((v,i)=>Math.round(v+(b[i]-v)*t))+')';
+const LEN=EX.map(e=>e[2]),T0s=LEN.map((_,i)=>LEN.slice(0,i).reduce((a,b)=>a+b,0)),END=LEN.reduce((a,b)=>a+b,0);let T=0,cur=-1,play=!still,seen=false,last=0;
+function frame(){let s=EX.length-1;while(s&&T<T0s[s])s--;const u=(T-T0s[s])/LEN[s],on=(k,a,b)=>s>k?1:s<k?0:ez((u-a)/(b-a)),sec=T-T0s[s];
+  op(E.aR,on(1,0,.3));op(E.aL,on(1,.2,.6)*(1-.75*on(3,0,.3)));op(E.aA,on(2,0,.2));op(E.aH,on(2,.2,.42)*(1-.35*on(3,0,.3)));
+  op(E.aV,s?1-on(1,0,.15):1);
+  const sg=on(2,.45,.72),sx=cx+(ax-cx)*.27*sg,sy=cy+(ay-12-cy)*.27*sg;E.aS.setAttribute('d','M'+cx+' '+cy+'L'+sx.toFixed(1)+' '+sy.toFixed(1));op(E.aS,sg?1-on(3,0,.15):0);
+  E.aX.setAttribute('transform','translate('+(cx+(ax-cx)*.27).toFixed(1)+' '+(cy+(ay-12-cy)*.27).toFixed(1)+')');op(E.aX,on(2,.72,.8)*(1-on(3,0,.15)));
+  op(E.aO,s===2||s===7?.45+.55*Math.abs(Math.sin(sec*2.6)):1);
+  const gr=on(3,0,.01),pick=on(5,.35,.6),out=on(4,.35,.6);
+  pts.forEach((o,i)=>{const e=dots[i],mk=o.i===5&&o.j>1&&on(4,.62,.66),ap=s>1?1:s<1?0:ez((u-.08-.15*o.j-.0035*o.i)/.12),c=s>3?1:s<3?0:ez((u-.1-.014*Math.hypot(o.x-cx,o.y-cy)/5.6)/.16),far=o.min>75?out:0,b=o.j<1?2:3;
+    e.setAttribute('r',(mk&&(o.j===2||s<6)?0:ap*(b+c*(o.p*3.4-.2))).toFixed(2));e.setAttribute('fill',far>.5?'#cf3a2a':c?mix([150,143,133],mix2(o.p),c):'rgb(150,143,133)');e.setAttribute('opacity',(1-(far?.15+.6*pick:.5*pick)).toFixed(3));});
+  const go7=on(6,0,.12),ab=on(4,.62,.78);op(E.aF,out*(1-on(5,0,.15)));op(E.aB,ab);op(E.aBb,(1-.6*pick)*(1-go7));E.aBr.setAttribute('fill',pick>.5?'#f59e0b':'#eae6de');E.aBr.setAttribute('r',(12+3*pick).toFixed(1));
+  op(E.aC1,on(4,.66,.8));op(E.aC2,on(4,.74,.88)*(1-.65*pick)*(1-go7));E.aC1.firstChild.setAttribute('stroke-width',(3*pick).toFixed(1));
+  const w=on(6,.1,.9),px=cx+(A[0]-cx)*w,py=cy+(A[1]-cy)*w;E.aW.setAttribute('d','M'+cx+' '+cy+'L'+px.toFixed(1)+' '+py.toFixed(1));op(E.aW,w?1:0);
+  E.aU.setAttribute('transform','translate('+px.toFixed(1)+' '+py.toFixed(1)+')');const ok=on(7,.25,.35);E.aUd.setAttribute('fill',ok>.5?'#1b8a55':'#111');
+  const pu=(sec*.7)%1;E.aUw.setAttribute('r',(9+20*pu).toFixed(1));E.aUw.setAttribute('stroke',ok>.5?'#1b8a55':'#111');op(E.aUw,s===0||s===7?1-pu:0);
+  const g=on(7,.05,.3);E.aG.setAttribute('d','M'+A[0].toFixed(1)+' '+A[1].toFixed(1)+'L'+(A[0]+(ax-14-A[0])*g).toFixed(1)+' '+(A[1]+(ay-20-A[1])*g).toFixed(1));op(E.aG,g?1:0);
+  if(s!==cur){cur=s;$('anT').textContent=EX[s][0];$('anX').textContent=EX[s][1];$('anN').textContent=(s+1)+' / '+EX.length;}
+  document.querySelectorAll('#anS button').forEach((b,i)=>{b.firstChild.style.width=(i<s?100:i>s?0:still?100:cl(u)*100)+'%';i===s?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current');});
+  const pb=$('anP');const lab=play?'Pause':T>=END?'Revoir':'Lecture';if(pb.textContent!==lab)pb.textContent=lab;}
+function mix2(p){const t=cl((p-.1)/.7),a=[196,188,174],b=[27,138,85];return a.map((v,i)=>v+(b[i]-v)*t);}
+/* ne tourne que si le schéma est à l'écran */
+function tick(n){if(!play||!seen){last=0;return;}if(last)T=Math.min(END,T+Math.min(.1,(n-last)/1000));last=n;if(T>=END)play=false;frame();if(play)requestAnimationFrame(tick);}
+const wake=()=>{last=0;requestAnimationFrame(tick);},jump=i=>{i=Math.max(0,Math.min(EX.length-1,i));if(still||!play){play=false;T=T0s[i]+LEN[i]*.999;}else T=T0s[i];frame();};
+$('anS').innerHTML=EX.map((e,i)=>'<button type="button" aria-label="Étape '+(i+1)+' : '+e[0]+'"><i></i></button>').join('');
+$('anS').onclick=e=>{const b=e.target.closest('button');if(b)jump([...$('anS').children].indexOf(b));};
+$('anP').onclick=()=>{if(play)play=false;else{if(T>=END-.01)T=0;play=true;wake();}frame();};$('anB').onclick=()=>jump(cur-1);$('anF').onclick=()=>jump(cur+1);
+if(still)T=END;frame();new IntersectionObserver(l=>{const v=l[l.length-1].isIntersecting;if(v&&!seen){seen=true;wake();}else if(!v)seen=false;},{threshold:.35}).observe(svg);
+window.BEACON_ANIM={set:t=>{play=false;T=t;frame();},starts:T0s,len:LEN,pts};}
 
 /* ---- qualité, sources ---- */
 {const by={};D.quality.forEach(q=>{const o=by[q[0]]=by[q[0]]||{n:0,ok:0};o.n++;if(q[2]==='ok')o.ok++;});const ok=D.quality.filter(q=>q[2]==='ok').length;
