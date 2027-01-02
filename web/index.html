@@ -668,6 +668,7 @@ const TZ='Europe/Paris',fmt=(t,o)=>new Date(t).toLocaleString('fr-FR',{timeZone:
 const runT=id=>Date.UTC(+id.slice(0,4),+id.slice(4,6)-1,+id.slice(6,8),+id.slice(9,11),+id.slice(11,13));
 /* première heure du dernier run : avant, ce sont des heures reprises du run précédent */
 const RS=Math.max(0,HT.findIndex(t=>t>=Math.floor(runT(D.run)/36e5)*36e5)),RNH=NH-RS;
+const dh=t=>fmt(t,{day:'numeric',month:'long'}).replace(/^1 /,'1er ')+' à '+hh(t).replace(/^0/,''),SPAN='du '+dh(HT[0])+' au '+dh(HT[NH-1]);
 const byDep={};C.forEach((c,i)=>(byDep[c[4]]=byDep[c[4]]||[]).push(i));
 const REGOF={};for(const r in REG)REG[r].forEach(d=>REGOF[d]=r);
 const liveAt=n=>HT.findIndex(t=>n>=t&&n<t+36e5),sameHour=n=>Math.max(0,HT.findIndex(t=>hh(t)===hh(n)));
@@ -853,7 +854,7 @@ function panel(){const c=cell>=0?C[cell]:null,ix=c?[cell]:terr?terr.ix:ALL,n=ix.
   if(!n){I(1,'0','zone');I(2,'–','meilleure heure');I(3,'–','4G selon l’ARCEP');}
   else if(c){I(1,nf(c[2])+' m','altitude');I(2,c[7]+' km/h','rafale la plus forte sur 24 h');I(3,c[5]?c[5]+' sur 4':'aucun','opérateurs déclarés en 4G par l’ARCEP');}
   else{terr?I(1,g+' km/h','rafale la plus forte sur 24 h'):I(1,nf(n),'zones à plus de 5 km d’une antenne 4G');I(2,m[best].G?hh(HT[best]):'aucune',m[best].G?(live>=0?'meilleure heure à venir':'heure la plus favorable')+' : sortie possible dans '+pc(m[best].G,n)+' des zones':'heure où sortir est possible');I(3,pc(cov,n),'déclarées en 4G par l’ARCEP'+(vg>1?' · vigilance '+VIG[vg]:''));}
-  set('scT',c?'Une zone, '+nm:terr?nm:'Toute la France');set('scS',(c?'Chiffres de cette seule zone sur les '+NH+' heures affichées. Gêne la plus fréquente : '+why(c[8])+'.':n?'Chiffres sur '+nf(n)+' zone'+(n>1?'s':'')+' et '+NH+' heures, passées et à venir.'+(terr?'':' Choisissez un département sur la carte pour voir les siens.'):'Aucune zone blanche ici.')+(terr||c?' Les passages de satellites restent ceux de toute la France.':''));$('scB').hidden=!(terr||c);
+  set('scT',c?'Une zone, '+nm:terr?nm:'Toute la France');set('scS',(c?'Le graphique va '+SPAN+'. Gêne la plus fréquente : '+why(c[8])+'.':n?nf(n)+' zone'+(n>1?'s':'')+' sans antenne 4G à moins de 5 km. Le graphique va '+SPAN+'.'+(terr?'':' Choisissez un département sur la carte pour voir ses chiffres.'):'Aucune zone blanche ici.')+(terr||c?' Les passages de satellites restent ceux de toute la France.':''));$('scB').hidden=!(terr||c);
   obsSet();cardA(ix);}
 $('crumb').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.a==='fr')reset();else if(b.dataset.a==='dp')pick({k:'d',id:C[cell][4]});else pick({k:'r',id:cell>=0?REGOF[C[cell][4]]:REGOF[terr.id]});});
 $('scB').addEventListener('click',()=>reset());
