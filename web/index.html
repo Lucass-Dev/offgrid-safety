@@ -383,6 +383,7 @@ window.loadRuns=function(){
     var maps=srcs.map(function(S){var m={};S.cells.forEach(function(c,ci){m[key(c)]=ci;});return m;});
     var out={};for(var k in D)out[k]=D[k];
     out.hoursFull=keep.map(function(j){var p=pick[j];return srcs[p[0]].hoursFull[p[1]];});
+    out.hourRun=keep.map(function(j){return srcs[pick[j][0]].run;});
     out.hours=out.hoursFull.map(function(h){return h.slice(11,13);});
     out.day=out.hoursFull[0].slice(0,10);
     out.sun=keep.map(function(j){var p=pick[j];return (srcs[p[0]].sun||[])[p[1]];});
@@ -662,6 +663,8 @@ const why=r=>r?(WHY[r]||String(r).replace('>=','≥').replace('<=','≤')):'aucu
 const HT=D.hoursFull.map(h=>Date.UTC(+h.slice(0,4),+h.slice(5,7)-1,+h.slice(8,10),+h.slice(11,13)));
 const TZ='Europe/Paris',fmt=(t,o)=>new Date(t).toLocaleString('fr-FR',{timeZone:TZ,...o}),hh=t=>fmt(t,{hour:'2-digit'}).replace(/\s*h?$/,'')+' h';
 const runT=id=>Date.UTC(+id.slice(0,4),+id.slice(4,6)-1,+id.slice(6,8),+id.slice(9,11),+id.slice(11,13));
+/* première heure du dernier run : avant, ce sont des heures reprises du run précédent */
+const RS=Math.max(0,HT.findIndex(t=>t>=Math.floor(runT(D.run)/36e5)*36e5)),RNH=NH-RS;
 const byDep={};C.forEach((c,i)=>(byDep[c[4]]=byDep[c[4]]||[]).push(i));
 const REGOF={};for(const r in REG)REG[r].forEach(d=>REGOF[d]=r);
 const liveAt=n=>HT.findIndex(t=>n>=t&&n<t+36e5),sameHour=n=>Math.max(0,HT.findIndex(t=>hh(t)===hh(n)));
@@ -692,7 +695,7 @@ if(SJ&&SAT.length){const R=Math.PI/180,A=6378.137,E2=6.69437999014e-3,O=C.map(c=
 /* même comptage, en retirant les satellites cachés par le relief IGN (tous réseaux, puis Globalstar seul) */
 let RL=null;function reliefStats(){if(RL||!SJ||!C.length||!C.every(c=>c[10]))return RL;const R=Math.PI/180,A=6378.137,E2=6.69437999014e-3;let n=0,all=0,vis=0,no=0,noG0=0,noG=0;
   const O=C.map(c=>{const p=c[0]*R,l=c[1]*R,h=c[2]/1e3,q=A/Math.sqrt(1-E2*Math.sin(p)**2),cp=Math.cos(p),sp=Math.sin(p),cl=Math.cos(l),sl=Math.sin(l);return [(q+h)*cp*cl,(q+h)*cp*sl,(q*(1-E2)+h)*sp,cp,sp,cl,sl,c[10]];});
-  HT.forEach(t=>{const d=new Date(t),g=SJ.gstime(d),P=SAT.map(s=>{const p=SJ.propagate(s.r,d);if(!p||!p.position)return null;const e=SJ.eciToEcf(p.position,g);return [e.x,e.y,e.z,s.n[0]==='G'];}).filter(Boolean);
+  HT.slice(RS).forEach(t=>{const d=new Date(t),g=SJ.gstime(d),P=SAT.map(s=>{const p=SJ.propagate(s.r,d);if(!p||!p.position)return null;const e=SJ.eciToEcf(p.position,g);return [e.x,e.y,e.z,s.n[0]==='G'];}).filter(Boolean);
     O.forEach(o=>{let k=0,v=0,g0=0,g1=0;for(const p of P){const x=p[0]-o[0],y=p[1]-o[1],z=p[2]-o[2],u=x*o[3]*o[5]+y*o[3]*o[6]+z*o[4];if(u<=0)continue;const el=Math.asin(u/Math.sqrt(x*x+y*y+z*z))/R;if(el<10)continue;k++;if(p[3])g0++;
       const e=-x*o[6]+y*o[5],N=-x*o[4]*o[5]-y*o[4]*o[6]+z*o[3];if(el>=horAt(o[7],Math.atan2(e,N)/R)){v++;if(p[3])g1++;}}n++;all+=k;vis+=v;if(!v)no++;if(!g0)noG0++;if(!g1)noG++;});});
   return RL={n,all,vis,no,noG0,noG};}
@@ -842,12 +845,12 @@ function panel(){const c=cell>=0?C[cell]:null,ix=c?[cell]:terr?terr.ix:ALL,n=ix.
   const big=$('vB');if(c){const f=q=>c[3].split(q).length-1;arc([[f('G')/NH,COL.G],[f('P')/NH,COL.P],[f('N')/NH,COL.N]]);big.className='big t';big.textContent={G:'Possible',P:'Prudence',N:'Déconseillé'}[st];$('v3g').innerHTML='<span>'+f('N')+' h<br>déconseillée</span><span>'+f('G')+' h<br>possible</span><span>'+f('P')+' h<br>Prudence</span>';}
   else{arc(n?[[o.G/n,COL.G],[o.P/n,COL.P],[o.N/n,COL.N]]:[[0,COL.G]]);big.className='big';big.innerHTML=n?Math.round(o.G/n*100)+'<sup>%</sup>':'–';$('v3g').innerHTML=n?'<span>'+pc(o.N,n)+'<br>déconseillée</span><span>sur '+nf(n)+'<br>zone'+(n>1?'s':'')+'</span><span>'+pc(o.P,n)+'<br>Prudence</span>':'<span></span><span>rien à afficher</span><span></span>';}
   const av=n?ix.reduce((q,i)=>q+ +C[i][6][H],0)/n:0;set('tS',c?(c[6][H]==='9'?'9+':c[6][H])+' à '+hh(HT[H]):n?av.toFixed(1).replace('.',',')+(terr?' à '+hh(HT[H]):' en moy.'):'–');const sn=sunNext(T0());if(sn){set('tC',(sn.set?'coucher ':'lever ')+hm(sn.t).replace(' h ',':'));}
-  const best=m.reduce((b,x,h)=>x.G>m[b].G?h:b,0),I=(k,v,l,s)=>{const e=$('i'+k);e.textContent=v;e.className=s?'s':'';set('i'+k+'c',l);},g=n?Math.max(...ix.map(i=>C[i][7])):0,cov=ix.filter(i=>C[i][5]).length,vg=dep?+D.vig[dep]||0:0;
+  const best=m.reduce((b,x,h)=>h>=Math.max(0,live)&&x.G>m[b].G?h:b,Math.max(0,live)),I=(k,v,l,s)=>{const e=$('i'+k);e.textContent=v;e.className=s?'s':'';set('i'+k+'c',l);},g=n?Math.max(...ix.map(i=>C[i][7])):0,cov=ix.filter(i=>C[i][5]).length,vg=dep?+D.vig[dep]||0:0;
   set('iL',c?'::Cette zone':terr?'::Territoire':'::En France');$('iCsv').hidden=!terr||!n;
   if(!n){I(1,'0','zone');I(2,'–','meilleure heure');I(3,'–','4G selon l’ARCEP');}
   else if(c){I(1,nf(c[2])+' m','altitude');I(2,c[7]+' km/h','rafale la plus forte sur 24 h');I(3,c[5]?c[5]+' sur 4':'aucun','opérateurs déclarés en 4G par l’ARCEP');}
-  else{terr?I(1,g+' km/h','rafale la plus forte sur 24 h'):I(1,nf(n),'zones à plus de 5 km d’une antenne 4G');I(2,m[best].G?hh(HT[best]):'aucune',m[best].G?'heure la plus favorable : sortie possible dans '+pc(m[best].G,n)+' des zones':'heure où sortir est possible');I(3,pc(cov,n),'déclarées en 4G par l’ARCEP'+(vg>1?' · vigilance '+VIG[vg]:''));}
-  set('scT',c?'Une zone, '+nm:terr?nm:'Toute la France');set('scS',(c?'Chiffres de cette seule zone sur 24 h. Gêne la plus fréquente : '+why(c[8])+'.':n?'Chiffres sur '+nf(n)+' zone'+(n>1?'s':'')+' et 24 h.'+(terr?'':' Choisissez un département sur la carte pour voir les siens.'):'Aucune zone blanche ici.')+(terr||c?' Les passages de satellites restent ceux de toute la France.':''));$('scB').hidden=!(terr||c);
+  else{terr?I(1,g+' km/h','rafale la plus forte sur 24 h'):I(1,nf(n),'zones à plus de 5 km d’une antenne 4G');I(2,m[best].G?hh(HT[best]):'aucune',m[best].G?(live>=0?'meilleure heure à venir':'heure la plus favorable')+' : sortie possible dans '+pc(m[best].G,n)+' des zones':'heure où sortir est possible');I(3,pc(cov,n),'déclarées en 4G par l’ARCEP'+(vg>1?' · vigilance '+VIG[vg]:''));}
+  set('scT',c?'Une zone, '+nm:terr?nm:'Toute la France');set('scS',(c?'Chiffres de cette seule zone sur les '+NH+' heures affichées. Gêne la plus fréquente : '+why(c[8])+'.':n?'Chiffres sur '+nf(n)+' zone'+(n>1?'s':'')+' et '+NH+' heures, passées et à venir.'+(terr?'':' Choisissez un département sur la carte pour voir les siens.'):'Aucune zone blanche ici.')+(terr||c?' Les passages de satellites restent ceux de toute la France.':''));$('scB').hidden=!(terr||c);
   obsSet();cardA(ix);}
 $('crumb').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.a==='fr')reset();else if(b.dataset.a==='dp')pick({k:'d',id:C[cell][4]});else pick({k:'r',id:cell>=0?REGOF[C[cell][4]]:REGOF[terr.id]});});
 $('scB').addEventListener('click',()=>reset());
@@ -896,7 +899,7 @@ $('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;f
 /* ---- CSV ---- */
 const ce=v=>{v=String(v==null?'':v);return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;},dec=(v,n)=>(+v).toFixed(n).replace('.',',');
 function rows(ix){const o=['run;cellule;departement;nom_departement;region;latitude;longitude;altitude_m;date_heure_utc;statut;satellites_leo_visibles;rafales_max_24h_kmh;raison_principale_24h;operateurs_4g_arcep;zone_blanche_confirmee_arcep;vigilance_departement_J'];
-  ix.forEach(i=>{const c=C[i];for(let h=0;h<NH;h++)o.push([D.run,dec(c[0],3)+'_'+dec(c[1],3),c[4],depName(c[4]),REGOF[c[4]]||'',dec(c[0],4),dec(c[1],4),c[2],D.hoursFull[h],{G:'GO',P:'PRUDENCE',N:'NO_GO'}[c[3][h]],c[6][h]==='9'?'9+':c[6][h],c[7],c[8],c[5],c[5]?'non':'oui',D.vig[c[4]]||''].map(ce).join(';'));});return o;}
+  ix.forEach(i=>{const c=C[i];for(let h=0;h<NH;h++)o.push([(D.hourRun||[])[h]||D.run,dec(c[0],3)+'_'+dec(c[1],3),c[4],depName(c[4]),REGOF[c[4]]||'',dec(c[0],4),dec(c[1],4),c[2],D.hoursFull[h],{G:'GO',P:'PRUDENCE',N:'NO_GO'}[c[3][h]],c[6][h]==='9'?'9+':c[6][h],c[7],c[8],c[5],c[5]?'non':'oui',D.vig[c[4]]||''].map(ce).join(';'));});return o;}
 async function csv(name,l){const t=l.join('\r\n'),fn=name+'_'+D.run+'.csv';
   try{const d=window.claude&&await window.claude.use('downloads');if(d){await d.save({filename:fn,data:new Blob(['\ufeff'+t],{type:'text/csv;charset=utf-8'})});return;}}catch(_){}
   if(window.BEACON_LIVE!==undefined&&!window.claude){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+t],{type:'text/csv;charset=utf-8'}));a.download=fn;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5e3);return;}
@@ -908,12 +911,12 @@ $('mCopy').onclick=()=>navigator.clipboard.writeText($('mTxt').value).then(()=>$
 
 /* ---- résultats ---- */
 const f1=v=>v.toFixed(1).replace('.',',');
-{const n=C.length,contra=C.filter(c=>c[5]).length,st={G:0,P:0,N:0};let leo=0,z=0;C.forEach(c=>{for(let h=0;h<NH;h++){st[c[3][h]]++;leo+=+c[6][h];if(c[6][h]==='0')z++;}});const T=n*NH,r=top3(ALL);
-$('resLead').textContent='Run du '+rl(D.run)+' : '+nf(n)+' zones × '+NH+' heures, soit '+nf(T)+' verdicts.';
+{const n=C.length,contra=C.filter(c=>c[5]).length,st={G:0,P:0,N:0};let leo=0,z=0;C.forEach(c=>{for(let h=RS;h<NH;h++){st[c[3][h]]++;leo+=+c[6][h];if(c[6][h]==='0')z++;}});const T=n*RNH,r=top3(ALL);
+$('resLead').textContent='Run du '+rl(D.run)+' : '+nf(n)+' zones × '+RNH+' heures, soit '+nf(T)+' verdicts. Prévisions du '+fmt(HT[RS],{day:'numeric',month:'long'})+' à '+hh(HT[RS]).replace(/^0/,'')+' au '+fmt(HT[NH-1],{day:'numeric',month:'long'})+' à '+hh(HT[NH-1]).replace(/^0/,'')+'.';
 $('finds').innerHTML=[[pc(contra,n),'des zones déclarées en 4G','Selon l’ARCEP, au moins un opérateur couvre le centre de la zone. Ce n’est pas contradictoire : une antenne peut porter à plus de 5 km, et cette couverture est calculée, pas mesurée.'],[pc(st.G,T),'des verdicts disent « sortie possible »',pc(st.P,T)+' demandent de la prudence et '+pc(st.N,T)+' déconseillent de sortir, jour et nuit confondus.'],[pc(r[0][1],n),'des zones ont la même gêne principale','« '+esc(why(r[0][0]))+' » est ce qui y revient le plus souvent sur 24 h.'],[(leo/T).toFixed(1).replace('.',','),'satellites Globalstar ou Iridium atteignables en moyenne',(R0=>R0?'Le relief en cache '+f1(100-100*R0.vis/R0.all)+' %. Malgré lui, il reste au moins un satellite dans '+f1(100-100*R0.no/R0.n)+' % des cas, et au moins un Globalstar, celui de l’iPhone, dans '+f1(100-100*R0.noG/R0.n)+' %.':z?nf(z)+' prévisions sur '+nf(T)+' n’en ont aucun.':'Iridium ou Globalstar, avec un appareil compatible. Toujours au moins un, sans compter le relief qui peut le cacher.')(reliefStats())]].map(f=>'<div><b>'+f[0]+'</b><h3>'+f[1]+'</h3><p>'+f[2]+'</p></div>').join('');
 const hb=(id,a,mx,f)=>$(id).innerHTML=a.map(x=>'<div class="'+(x[2]?'me':'')+'"><span>'+esc(x[0])+'</span><b>'+f(x[1])+'</b><i style="--w:'+x[1]/mx*100+'%"></i></div>').join('');
 hb('why',r.slice(0,6).map((x,i)=>[why(x[0]),x[1],!i]),r[0][1],nf);
-const w=Object.entries(byDep).filter(x=>x[1].length>=10).map(([d,ix])=>[depName(d),ix.reduce((s,i)=>s+C[i][3].split('N').length-1,0)/ix.length/NH*100]).sort((a,b)=>b[1]-a[1]).slice(0,6);
+const w=Object.entries(byDep).filter(x=>x[1].length>=10).map(([d,ix])=>[depName(d),ix.reduce((s,i)=>s+C[i][3].slice(RS).split('N').length-1,0)/ix.length/RNH*100]).sort((a,b)=>b[1]-a[1]).slice(0,6);
 hb('worst',w.map((x,i)=>[x[0],x[1],!i]),100,v=>Math.round(v)+' %');
 const m=D.ml,NM={foret_aleatoire:'Forêt aléatoire',regression_logistique:'Régression logistique',baseline_paliers_distance:'Règle de distance par paliers',baseline_majorite:'Toujours la réponse la plus fréquente',regle_antenne_la_plus_proche:'Vers l’antenne la plus proche',regle_voisin_le_plus_haut:'Vers le point le plus haut',hasard:'Au hasard'},c2=v=>v.toFixed(2).replace('.',',');
 const W=m&&m.succes_deplacement_sans_reseau_ici||{foret_aleatoire:.518,regression_logistique:.451,baseline_paliers_distance:.415,hasard:.257,regle_antenne_la_plus_proche:.246,regle_voisin_le_plus_haut:.174},F1=m&&m.f1_macro||{foret_aleatoire:.443,regression_logistique:.436,baseline_paliers_distance:.296,baseline_majorite:.17},AU=m&&m.auc_couvert||{foret_aleatoire:.878,baseline_paliers_distance:.747},BC=m&&m.bon_choix_operateur||{foret_aleatoire:.625,baseline_majorite:.61},B=m?m.best:'foret_aleatoire';
@@ -921,7 +924,7 @@ const bl=(o,skip)=>Object.entries(o).filter(x=>NM[x[0]]&&x[0]!==skip).sort((a,b)
 hb('ml1',bl(W,'baseline_majorite'),Math.max(...Object.values(W))*1.15,v=>Math.round(v*100)+' %');hb('ml2',bl(F1),Math.max(...Object.values(F1))*1.15,c2);
 $('mlAuc').textContent='Note de 0 à 1, où 1 est parfait (F1 macro). Quatre niveaux à deviner, de « aucune » à « très bonne ». Pour dire seulement couvert ou non, le modèle obtient une AUC de '+c2(AU[B])+', contre '+c2(AU.baseline_paliers_distance)+' pour la règle de distance (0,5 = hasard).';
 const p1=v=>(v*100).toFixed(1).replace('.',',').replace(',0','')+' %',rel=m&&m.top?['center_z','z_range','horizon_max_deg','horizon_mean_deg','horizon_to_op_deg','prominence_m'].includes(m.top[0]):true,up=W.regle_voisin_le_plus_haut<W.hasard;
-$('mlKeep').innerHTML=['L’information la plus utile au modèle est '+(rel?'l’altitude, avant la distance à l’antenne.':'la position des antennes, avant le relief.'),'Monter au point le plus haut réussit '+(up?'moins':'plus')+' souvent que le hasard.','Pour choisir seulement l’opérateur, le modèle n’aide presque pas : '+p1(BC[B])+' de bons choix, contre '+p1(BC.baseline_majorite)+' en prenant toujours le même.','La couverture ARCEP est théorique et déclarée par les opérateurs. Rien n’a été mesuré sur le terrain.'].concat(m?[]:['<b>Scores à recalculer.</b> 301 des 1 343 zones évaluées ont leur centre hors de France, où l’ARCEP n’a aucune donnée. Elles faussent ces résultats.']).map(x=>'<li>'+x+'</li>').join('');
+$('mlKeep').innerHTML=['L’information la plus utile au modèle est '+(rel?'le relief, avant la distance à l’antenne.':'la position des antennes, avant le relief.'),'Monter au point le plus haut réussit '+(up?'moins':'plus')+' souvent que le hasard.','Pour choisir seulement l’opérateur, le modèle n’aide presque pas : '+p1(BC[B])+' de bons choix, contre '+p1(BC.baseline_majorite)+' en prenant toujours le même.','La couverture ARCEP est théorique et déclarée par les opérateurs. Rien n’a été mesuré sur le terrain.'].concat(m?[]:['<b>Scores à recalculer.</b> 301 des 1 343 zones évaluées ont leur centre hors de France, où l’ARCEP n’a aucune donnée. Elles faussent ces résultats.']).map(x=>'<li>'+x+'</li>').join('');
 {const e=m&&m.cellules_evaluees_sans_reseau_ici;$('mlN').textContent=e?'Calculé sur '+nf(e[B])+' zones. ':'';}$('mlProv').hidden=!!m;$('outL').hidden=!!m;}
 
 /* ---- schéma où marcher ---- */
