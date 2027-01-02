@@ -225,8 +225,8 @@ footer{font-size:16px;color:#c9c3b6}footer .two{margin-top:0}footer h3{color:#ff
 <section class="band black" id="pipeline" data-pg="pipeline" hidden>
   <p class="kick">::Pipeline</p>
   <h2>Du téléchargement au site, 36 tâches</h2>
-  <p class="lead">Un DAG Airflow est programmé chaque jour à 8 h pour tout refaire. Touchez une tâche pour voir ce qu’elle fait et ce dont elle dépend. Dans le pipeline, une zone s’appelle une cellule.</p>
-  <div class="dagfacts"><span><b>8</b> sources</span><span><b>36</b> tâches</span><span><b>24 min</b> le 22 décembre</span><span><b>2</b> relances automatiques au plus en cas d’échec</span></div>
+  <p class="lead">Un DAG Airflow se lance chaque jour à 8 h et refait tout. Touchez une tâche pour voir ce qu’elle fait et ce dont elle dépend. Dans le pipeline, une zone s’appelle une cellule.</p>
+  <div class="dagfacts"><span><b>8</b> sources</span><span><b>36</b> tâches</span><span><b>25 min</b> environ par run</span><span id="dagLast" hidden></span><span><b>2</b> relances automatiques au plus en cas d’échec</span></div>
   <div class="dagwrap"><svg class="dagsvg" id="dagsvg" aria-hidden="true"></svg><div class="dag" id="dag"></div></div>
   <div class="dagdetail" id="dagdetail" aria-live="polite"></div>
   <p class="rt"><b>En parallèle, en temps réel :</b> toutes les 30 secondes, un producteur calcule la position des satellites et l’envoie dans Kafka. Un consommateur l’écrit dans Elasticsearch pour un dashboard Kibana en direct.</p>
@@ -977,6 +977,10 @@ document.fonts&&document.fonts.ready.then(draw);
       const r=await Promise.all(l.slice(0,5).map(i=>fetch('api/runs/'+i).then(x=>x.ok?x.json():null).catch(()=>null))),o={};r.forEach(x=>{if(x&&x.run)o[x.run]=x;});if(Object.keys(o).length)window.BEACON_RUNS=o;}
   }catch(_){}}
   loadRuns();main();dagInit();
+  const k=Object.keys(window.BEACON_RUNS||{}).sort().pop(),e=document.getElementById('dagLast');
+  if(k&&e){const d=new Date(k.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/,'$1-$2-$3T$4:$5:$6Z'));
+    const b=document.createElement('b');b.textContent=d.toLocaleDateString('fr-FR',{day:'numeric',month:'long',timeZone:'Europe/Paris'});
+    e.append('dernier run : ',b);e.hidden=false;}
 })();
 </script>
 </body></html>
