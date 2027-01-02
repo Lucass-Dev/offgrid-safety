@@ -206,8 +206,11 @@ def cell_departments(cells: DataFrame, anfr: DataFrame) -> DataFrame:
 
 
 # ------------------------------------------------------------------ vigilance
-def vigilance_by_hour(ch: DataFrame, vig: DataFrame) -> DataFrame:
-    """Couleur max du département pour l'échéance J ou J1 de l'heure."""
+def vigilance_by_hour(ch: DataFrame, vig: DataFrame, slots: DataFrame | None = None) -> DataFrame:
+    """Couleur du département à cette heure-là (créneaux du bulletin, phénomène le plus grave).
+
+    Repli si l'heure n'a pas de créneau : couleur max de la journée (J ou J1, heure de Paris).
+    """
     v = vig.select(
         F.col("domain_id").cast("string").alias("domain_id"),
         F.col("echeance"),
@@ -229,12 +232,25 @@ def vigilance_by_hour(ch: DataFrame, vig: DataFrame) -> DataFrame:
         F.max_by("vig_color_id", "v_date").alias("vig_last")
     )
 
+    if slots is None:
+        hourly = ch.select("department", "ts_epoch").distinct().withColumn("vig_hour", F.lit(None).cast("int"))
+    else:
+        s = slots.where(F.length("domain_id") <= 2).select("domain_id", "begin_epoch", "end_epoch", "color_id")
+        hours = ch.select("department", "ts_epoch").distinct()
+        hourly = (
+            hours.join(F.broadcast(s), (F.col("department") == F.col("domain_id"))
+                       & (F.col("ts_epoch") >= F.col("begin_epoch")) & (F.col("ts_epoch") < F.col("end_epoch")))
+            .groupBy("department", "ts_epoch")
+            .agg(F.max("color_id").alias("vig_hour"))
+        )
+
     out = (
-        ch.withColumn("_d", F.to_date("ts_utc"))
+        ch.join(hourly, ["department", "ts_epoch"], "left")
+        .withColumn("_d", F.to_date(F.from_utc_timestamp("ts_utc", "Europe/Paris")))
         .join(v, (F.col("department") == F.col("v_dept")) & (F.col("_d") == F.col("v_date")), "left")
         .join(fallback, F.col("department") == F.col("f_dept"), "left")
-        .withColumn("vigilance_level", F.coalesce("vig_color_id", "vig_last"))
-        .drop("v_dept", "v_date", "f_dept", "vig_color_id", "vig_last", "_d")
+        .withColumn("vigilance_level", F.coalesce("vig_hour", "vig_color_id", "vig_last"))
+        .drop("vig_hour", "v_dept", "v_date", "f_dept", "vig_color_id", "vig_last", "_d")
     )
     color = (
         F.when(F.col("vigilance_level") == 1, "vert")
@@ -527,6 +543,7 @@ def combine(
     sun_moon=sun_moon_itrs,
     ign: DataFrame | None = None,
     arcep: DataFrame | None = None,
+    vig_slots: DataFrame | None = None,
 ) -> tuple[DataFrame, dict]:
     start = datetime.strptime(run_ts, "%Y%m%dT%H%M%SZ").replace(
         minute=0, second=0, tzinfo=timezone.utc
@@ -553,7 +570,7 @@ def combine(
     cells = ch.select("cell_id", "lat", "lon").distinct()
     depts = cell_departments(cells, anfr)
     ch = ch.join(depts, "cell_id", "left")
-    ch = vigilance_by_hour(ch, vig)
+    ch = vigilance_by_hour(ch, vig, vig_slots)
     step(4, "département + vigilance", sans_departement=depts.where(F.col("department").isNull()).count())
 
     t0 = time.time()
@@ -639,6 +656,18 @@ def run(
             ign = None
         anfr = read_formatted(spark, root, "anfr", ingest_ts)
         vig = read_formatted(spark, root, "vigilance", ingest_ts)
+        try:  # même bulletin que `vig`, sinon repli sur la couleur max de la journée
+            vig_ts = vig.select("ingest_ts").first()[0]
+            vig_slots = (spark.read.format("delta").load(f"{root}/{LAYER_FMT}/vigilance/creneaux")
+                         .where(F.col("ingest_ts") == vig_ts))
+            n_slots = vig_slots.count()
+        except Exception as exc:
+            log.warning("créneaux de vigilance indisponibles : %s", str(exc)[:200])
+            n_slots = 0
+        if n_slots == 0:
+            log.warning("vigilance : couleur max de la journée utilisée pour toutes les heures")
+            vig_slots = None
+        log.info("vigilance : %d créneaux horaires", n_slots)
         all_sats = [r.asDict() for r in read_formatted(spark, root, "celestrak", ingest_ts).collect()]
         sats = [r for r in all_sats if usable_satellite(r)]
         if len(sats) < len(all_sats):
@@ -669,7 +698,8 @@ def run(
         eph = load_file(bsp)
         step(2, "éphéméride", fichier=bsp)
 
-        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts, ign=ign, arcep=arcep)
+        out, info = combine(spark, meteo, anfr, vig, sats, stars, eph, ingest_ts, ign=ign, arcep=arcep,
+                            vig_slots=vig_slots)
         out = out.cache()
         n = out.count()
         if n == 0:
